@@ -1,0 +1,63 @@
+{
+  "name": "p5.export",
+  "version": "0.1.0",
+  "description": "p5.js 2.0 addon for exporting sketches to PNG, JPG, WebP, GIF, MP4, WebM, SVG, and PDF — with an optional GUI.",
+  "type": "module",
+  "main": "./dist/p5.export.min.js",
+  "module": "./dist/p5.export.js",
+  "unpkg": "./dist/p5.export.min.js",
+  "jsdelivr": "./dist/p5.export.min.js",
+  "exports": {
+    ".": {
+      "import": "./dist/p5.export.js",
+      "require": "./dist/p5.export.min.js"
+    }
+  },
+  "files": [
+    "dist",
+    "src"
+  ],
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "keywords": [
+    "p5",
+    "p5.js",
+    "p5-addon",
+    "export",
+    "png",
+    "jpg",
+    "webp",
+    "gif",
+    "mp4",
+    "webm",
+    "svg",
+    "pdf",
+    "recorder",
+    "creative-coding"
+  ],
+  "author": "Munus Shih",
+  "license": "MIT",
+  "peerDependencies": {
+    "jspdf": "^2.5.0",
+    "p5": "^2.0.0"
+  },
+  "peerDependenciesMeta": {
+    "jspdf": {
+      "optional": true
+    }
+  },
+  "dependencies": {
+    "canvas2svg": "^1.0.16",
+    "gifenc": "^1.0.3",
+    "mp4-muxer": "^5.2.2",
+    "webm-muxer": "^5.1.4"
+  },
+  "devDependencies": {
+    "jspdf": "^2.5.2",
+    "p5": "^2.0.0",
+    "vite": "^5.4.0"
+  }
+}

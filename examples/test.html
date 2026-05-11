@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8" />
+  <title>p5.export — test harness</title>
+  <style>
+    html, body {
+      margin: 0;
+      font: 13px/1.45 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      background: #111;
+      color: #eee;
+    }
+    .layout {
+      display: grid;
+      grid-template-columns: 220px 1fr;
+      min-height: 100vh;
+    }
+    .left {
+      padding: 12px;
+      border-right: 1px solid #222;
+    }
+    .left h1 {
+      font-size: 13px;
+      margin: 0 0 8px;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      opacity: 0.6;
+    }
+    .summary {
+      padding: 8px;
+      margin: 8px 0;
+      background: #1a1a1a;
+      border-radius: 6px;
+      font-variant-numeric: tabular-nums;
+    }
+    .summary b { font-weight: 600; }
+    .pass { color: #7bd97f; }
+    .fail { color: #ff7766; }
+    .skip { color: #ffb84d; }
+    .right {
+      padding: 12px;
+      overflow: auto;
+    }
+    #canvas-host {
+      display: inline-block;
+      padding: 4px;
+      background: #000;
+      border: 1px solid #222;
+      margin-bottom: 12px;
+    }
+    #log {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px;
+      white-space: pre;
+      background: #0a0a0a;
+      border: 1px solid #222;
+      border-radius: 6px;
+      padding: 10px 12px;
+      max-height: 80vh;
+      overflow: auto;
+    }
+    .log-row { padding: 1px 0; }
+    .log-row .tag { display: inline-block; width: 64px; }
+    .log-row.fail { background: rgba(255, 60, 60, 0.08); }
+    .log-row.pass { color: #9fe1a3; }
+    .log-row.skip { color: #ffd58a; }
+    .log-row.info { color: #8ab4ff; }
+    .log-row.detail { color: #888; padding-left: 64px; }
+  </style>
+
+  <!-- jspdf for PDF tests. Optional peer in normal usage — included here
+       so we exercise the savePDF path. -->
+  <script defer src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
+
+  <!-- Google Font for the font tests. Inter is a common choice and ships in
+       both 400 + 700 weights so we can test multiple textStyle calls. -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;700&display=swap" rel="stylesheet">
+
+  <!-- The library under test. Bundles p5 + the addon. We disable the auto-
+       GUI below so it doesn't interfere with the test layout.
+       NB: the config object is `window.p5ExportConfig` (not p5Export) — the
+       latter is the UMD bundle's global name and would be clobbered when the
+       bundle script executes. -->
+  <script>window.p5ExportConfig = { autoGUI: false };</script>
+  <script defer src="../dist/p5.export.full.min.js"></script>
+
+  <!-- The test runner sets up its own sketch, then runs every API. -->
+  <script defer src="./test.js"></script>
+</head>
+
+<body>
+  <div class="layout">
+    <div class="left">
+      <h1>p5.export tests</h1>
+      <div class="summary" id="summary">Loading…</div>
+      <div style="opacity: 0.65;">
+        Open the console for the same output, plus <code style="color:#ff7766">console.error</code> on every failure.
+      </div>
+    </div>
+    <div class="right">
+      <div id="canvas-host"></div>
+      <div id="log"></div>
+    </div>
+  </div>
+</body>
+
+</html>

@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8" />
+  <title>p5.export — demo</title>
+  <style>
+    html,
+    body {
+      margin: 0;
+      height: 100%;
+      background: pink;
+      color: #eee;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    }
+
+    .hint {
+      position: fixed;
+      left: 16px;
+      bottom: 16px;
+      opacity: 0.7;
+      font-size: 12px;
+      max-width: 360px;
+      line-height: 1.5;
+    }
+  </style>
+
+  <!-- One script: p5 + the addon, bundled together. `defer` keeps it
+       parsing while the document loads, then runs it once the DOM is ready
+       — before any inline body scripts. -->
+  <script defer src="../dist/p5.export.full.min.js"></script>
+
+  <!-- Your sketch. Standard p5 global-mode syntax. -->
+  <script defer src="./sketch.js"></script>
+</head>
+
+<body>
+</body>
+
+</html>
