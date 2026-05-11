@@ -684,6 +684,67 @@ test('SVG preserves the trail color across the recorder trim boundary (state-los
   assert(!blackFills, `found ${blackFills && blackFills.length} #000000 fills — state likely lost on trim`);
 });
 
+test('opaque background() each frame produces a single-frame SVG (no stacked redundancy)', async () => {
+  // A sketch with an OPAQUE background every frame has no visible trail;
+  // every prior frame is completely covered. The replay should detect this
+  // and skip ahead to the last clear so the SVG only contains the current
+  // frame, not 60 stacked copies. Without this, a dense sketch can produce
+  // a 100MB+ SVG that viewers can't open.
+  clearSVGRecording();
+  setSVGRecordingFrames(60);
+  const oldDraw = window.draw;
+  window.draw = function () {
+    background(0, 0, 30); // opaque (no alpha)
+    noStroke();
+    fill(255, 100, 50);
+    rect(10, 10, 60, 60);
+    circle(120, 50, 40);
+  };
+  loop();
+  await new Promise((r) => setTimeout(r, 350)); // ~10+ frames
+  noLoop();
+  window.draw = oldDraw;
+
+  const markup = getSVG();
+  // The clear-trim optimization should leave roughly ONE frame's worth of
+  // paths — so the count of <path> elements should be small (< 15), not
+  // ~10 frames × ~5 paths = 50+.
+  const pathCount = (markup.match(/<path\b/g) || []).length;
+  assert(pathCount > 0, 'SVG should contain at least the current frame');
+  assert(pathCount < 15,
+    `expected ≤ 15 paths from a single-frame collapse, got ${pathCount}; the opaque-clear optimization likely regressed`);
+});
+
+test('semi-transparent background() each frame still preserves trails (no false-positive clear)', async () => {
+  // The opaque-clear optimization must NOT fire when the background fill
+  // has alpha < 1 — those backgrounds intentionally let prior frames bleed
+  // through to create a fade trail. If `isOpaqueColor` ever misclassifies
+  // a semi-transparent fill as opaque, this test catches it.
+  clearSVGRecording();
+  setSVGRecordingFrames(60);
+  const oldDraw = window.draw;
+  let n = 0;
+  window.draw = function () {
+    background(0, 0, 30, 30); // alpha = 30/255 → semi-transparent
+    noStroke();
+    fill(255, 100, 50);
+    circle(20 + (n % 10) * 10, 60, 16);
+    n++;
+  };
+  loop();
+  await new Promise((r) => setTimeout(r, 350));
+  noLoop();
+  window.draw = oldDraw;
+
+  const markup = getSVG();
+  // Multiple semi-transparent rects (the trail fades) must survive.
+  const fadeOps = [...markup.matchAll(/fill-opacity="([\d.]+)"/g)]
+    .map((m) => parseFloat(m[1]))
+    .filter((v) => v < 0.5);
+  assert(fadeOps.length >= 3,
+    `semi-transparent trails should be preserved across frames; got ${fadeOps.length} fade rects`);
+});
+
 test('SVG markup contains no raw 8-digit hex anywhere (broader sweep)', async () => {
   // Wider net than the targeted test above: render a few different
   // semi-transparent colors and assert NO 8-digit hex (#RRGGBBAA) survives

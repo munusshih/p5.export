@@ -1,6 +1,7 @@
 import C2S from 'canvas2svg';
 import { downloadBlob, defaultFilename, ensureExt } from '../utils/download.js';
 import { getCanvas } from '../utils/canvas.js';
+import { wrapPatternPlugin, replaySyntheticVector, SHARED_RASTER_PATTERN_ID } from './pattern-plugin.js';
 
 /**
  * SVG export for p5.js 2.0.
@@ -32,16 +33,23 @@ function patchC2S() {
   _c2sPatched = true;
 
   C2S.prototype.setTransform = function (a, b, c, d, e, f) {
-    // Each setTransform creates a fresh sibling <g> at the SVG root with
-    // the new matrix as a transform attribute. NOT a nested <g> via
-    // __closestGroupOrSvg — that ladders the tree unboundedly deep on long
-    // sketches (one new nesting level per frame, plus more for any user-
-    // applied translate/rotate/scale calls within each frame). At ~60
-    // frames the tree gets deep enough that some renderers' SVG layout
-    // composes the inherited transforms incorrectly OR fails to apply
-    // fill-opacity through the chain, which manifests as missing trails.
+    // Where the new transform group lives depends on whether we're inside
+    // a save() scope:
+    //
+    //   - At the SVG root (no save): append as a sibling under <svg> so a
+    //     long trail sketch (one resetMatrix per frame) doesn't ladder the
+    //     tree N levels deep. setTransforms become siblings — flat tree.
+    //
+    //   - Inside a save() scope: append nested under the current group. p5's
+    //     `background()` is the canonical case — it does push(); resetMatrix();
+    //     fillRect(); pop();, all wrapped in save/restore. If setTransform
+    //     jumped to the root mid-scope, the fillRect group would end up as
+    //     a LATER root-level sibling and paint on top of every user draw
+    //     that follows the background's restore.
+    const inScope = this.__groupStack && this.__groupStack.length > 0;
+    const parent = inScope ? this.__closestGroupOrSvg() : this.__root;
     const group = this.__createElement('g');
-    this.__root.appendChild(group);
+    parent.appendChild(group);
     this.__currentElement = group;
     const isIdentity = a === 1 && b === 0 && c === 0 && d === 1 && e === 0 && f === 0;
     if (!isIdentity) {
@@ -284,6 +292,68 @@ function normalizeColorForC2S(value) {
   return `rgba(${parseInt(m[1], 16)},${parseInt(m[2], 16)},${parseInt(m[3], 16)},${a})`;
 }
 
+/**
+ * Color string is fully opaque (alpha === 1).
+ *   - "#RGB", "#RRGGBB", "rgb(...)" — always opaque
+ *   - "#RRGGBBAA" — opaque iff AA === 0xff
+ *   - "rgba(r,g,b,a)" — opaque iff a >= 1
+ *   - everything else (named colors, gradients, patterns) — assume opaque
+ */
+function isOpaqueColor(value) {
+  if (typeof value !== 'string') return true;
+  // 8-digit hex with explicit alpha
+  let m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(value);
+  if (m) return parseInt(m[4], 16) === 255;
+  // rgba(...) with explicit alpha
+  m = /^rgba\(\s*[^,]+,\s*[^,]+,\s*[^,]+,\s*([\d.]+)\s*\)$/i.exec(value);
+  if (m) return parseFloat(m[1]) >= 1;
+  // 4-digit hex with single alpha digit, e.g. "#abcd"
+  m = /^#[0-9a-f]{3}([0-9a-f])$/i.exec(value);
+  if (m) return parseInt(m[1], 16) === 15;
+  return true;
+}
+
+/**
+ * Find the index of the LAST canvas-clearing operation:
+ *   - `fillRect(0, 0, W, H)` with an opaque fillStyle, OR
+ *   - `clearRect(0, 0, W, H)` (always counts — `clear()` in p5).
+ *
+ * Anything drawn before that clear is invisible in the final composite, so
+ * we can drop it. Returns -1 when no clear is in the log.
+ */
+function findLastOpaqueClear(ops, logicalW, logicalH) {
+  let lastClearIdx = -1;
+  let curFill = '#000000'; // canvas2svg default
+  const tolerance = 0.5;
+  let inRaster = false;
+  for (let i = 0; i < ops.length; i++) {
+    const op = ops[i];
+    // Skip ops inside an explicit raster region — those get rasterized at
+    // replay time and shouldn't influence the vector clear-trim decision.
+    if (op[0] === 2) {
+      if (op[1] === 'beginRaster') inRaster = true;
+      else if (op[1] === 'endRaster') inRaster = false;
+      continue;
+    }
+    if (inRaster) continue;
+    if (op[0] === 1 && op[1] === 'fillStyle') {
+      curFill = op[2];
+    } else if (op[0] === 0 && (op[1] === 'fillRect' || op[1] === 'clearRect')) {
+      const args = op[2];
+      const x = args[0], y = args[1], w = args[2], h = args[3];
+      const coversCanvas =
+        Math.abs(x) <= tolerance &&
+        Math.abs(y) <= tolerance &&
+        Math.abs(w - logicalW) <= tolerance &&
+        Math.abs(h - logicalH) <= tolerance;
+      if (coversCanvas && (op[1] === 'clearRect' || isOpaqueColor(curFill))) {
+        lastClearIdx = i;
+      }
+    }
+  }
+  return lastClearIdx;
+}
+
 function replayToSVG(p) {
   patchC2S();
   const rec = p._p5ExportSVGRecorder;
@@ -304,30 +374,278 @@ function replayToSVG(p) {
   const origPD = typeof p.pixelDensity === 'function' ? p.pixelDensity() : 1;
   const inv = 1 / origPD;
 
-  const ops = rec.ops;
-  for (let i = 0; i < ops.length; i++) {
+  // Freeze a SNAPSHOT of the op log before we start replaying. Otherwise a
+  // sketch that keeps drawing while saveSVG() runs would mutate `rec.ops`
+  // mid-loop — and worse, our own `markFrameBoundary` could shift earlier
+  // ops out from under us, dropping synthetic-vector ops we already pointed
+  // a `for`-loop index at.
+  const ops = rec.ops.slice();
+  // Skip ahead to the most recent opaque full-canvas clear if there is one
+  // — every shape drawn before it would be completely covered by the
+  // clear anyway, so replaying them just bloats the SVG. Common case: a
+  // sketch with `background(r,g,b)` (no alpha) on every frame ends up
+  // tens of MB of redundant paths (and 100k+ <path> elements that crash
+  // SVG viewers) without this optimization.
+  const clearIdx = findLastOpaqueClear(ops, w, h);
+  let startIdx = 0;
+  if (clearIdx > 0) {
+    // p5's `background()` does `push(); resetMatrix(); fillStyle = X;
+    // fillRect(0,0,W,H); pop();` — so the opaque fillRect lives inside a
+    // save/restore pair. If we start replay AT the fillRect, we miss the
+    // matching save, and the subsequent restore will underflow the
+    // canvas2svg state stack. Walk backwards from clearIdx with depth
+    // counting to find the save that opens the same scope, and start
+    // replay there so the stack stays balanced.
+    let depth = 0;
+    let saveIdx = -1;
+    for (let i = clearIdx - 1; i >= 0; i--) {
+      if (ops[i][0] === 0) {
+        if (ops[i][1] === 'restore') depth++;
+        else if (ops[i][1] === 'save') {
+          if (depth === 0) { saveIdx = i; break; }
+          depth--;
+        }
+      }
+    }
+    startIdx = saveIdx >= 0 ? saveIdx : clearIdx;
+
+    // Carry forward the latest style-state values from the dropped region
+    // so subsequent ops don't lose the fillStyle / strokeStyle / etc. they
+    // implicitly assume is "still set".
+    const lastValue = {};
+    for (let i = 0; i < startIdx; i++) {
+      const op = ops[i];
+      if (op[0] === 1 && PRESERVED_STYLE_PROPS.has(op[1])) {
+        lastValue[op[1]] = op[2];
+      }
+    }
+    for (const name in lastValue) {
+      if (name === 'fillStyle' || name === 'strokeStyle') {
+        c2s[name] = normalizeColorForC2S(lastValue[name]);
+      } else {
+        c2s[name] = lastValue[name];
+      }
+    }
+  }
+
+  // Raster-region state. We support two modes:
+  //
+  //   PER-REGION (preferred — pattern-plugin emits these):
+  //     beginRaster op carries `{ bbox, patternId }`. We reuse ONE full-
+  //     canvas offscreen, but CLEAR it on each region entry so it only
+  //     contains this region's pixels. On endRaster we crop to bbox,
+  //     toDataURL the slice, and emit a `<pattern id="patternId" …>` into
+  //     <defs>. Each synthetic vector op references its own patternId as
+  //     fill — so each pattern call ends up with its own unique colorful
+  //     gradient swatch (the way p5.pattern actually paints, before our
+  //     flattening loses the per-call colors).
+  //
+  //   LEGACY SHARED (user-invoked beginRasterRegion() with no bbox):
+  //     ONE accumulating canvas across every region; a single `<image>` at
+  //     the end of the SVG. Kept for backwards compat for hybrid sketches
+  //     that mark a region manually.
+  const liveCanvas = getCanvas(p);
+  const rasterW = liveCanvas ? liveCanvas.width  : w * origPD;
+  const rasterH = liveCanvas ? liveCanvas.height : h * origPD;
+
+  let regionCanvas = null;   // reused full-canvas, cleared per region
+  let regionCtx = null;
+  let activeRegion = null;   // { bbox, patternId, hasContent } | null
+
+  let sharedRasterCanvas = null;
+  let sharedRasterCtx = null;
+  let sharedRasterHasContent = false;
+
+  const xmlns = 'http://www.w3.org/2000/svg';
+  const xlink = 'http://www.w3.org/1999/xlink';
+
+  const ensureRegionCanvas = () => {
+    if (!regionCanvas) {
+      regionCanvas = document.createElement('canvas');
+      regionCanvas.width = rasterW;
+      regionCanvas.height = rasterH;
+      regionCtx = regionCanvas.getContext('2d');
+    }
+    // Clear and restore p5's per-frame pd transform.
+    regionCtx.setTransform(1, 0, 0, 1, 0, 0);
+    regionCtx.clearRect(0, 0, regionCanvas.width, regionCanvas.height);
+    regionCtx.setTransform(origPD, 0, 0, origPD, 0, 0);
+  };
+
+  const ensureSharedRaster = () => {
+    if (sharedRasterCanvas) return;
+    sharedRasterCanvas = document.createElement('canvas');
+    sharedRasterCanvas.width = rasterW;
+    sharedRasterCanvas.height = rasterH;
+    sharedRasterCtx = sharedRasterCanvas.getContext('2d');
+    sharedRasterCtx.setTransform(origPD, 0, 0, origPD, 0, 0);
+  };
+
+  /** Crop the region canvas to bbox and emit a per-call `<pattern>` in <defs>. */
+  const emitRegionPattern = (region) => {
+    if (!region || !region.hasContent || !regionCanvas) return;
+    const bb = region.bbox;
+    if (!bb) return;
+    // Clamp bbox to canvas bounds so partially-off-canvas shapes still work.
+    const sx = Math.max(0, Math.floor(bb.x * origPD));
+    const sy = Math.max(0, Math.floor(bb.y * origPD));
+    const ex = Math.min(regionCanvas.width,  Math.ceil((bb.x + bb.w) * origPD));
+    const ey = Math.min(regionCanvas.height, Math.ceil((bb.y + bb.h) * origPD));
+    const sw = ex - sx, sh = ey - sy;
+    if (sw <= 0 || sh <= 0) return;
+
+    let dataUrl;
+    try {
+      const slice = document.createElement('canvas');
+      slice.width = sw; slice.height = sh;
+      slice.getContext('2d').drawImage(regionCanvas, sx, sy, sw, sh, 0, 0, sw, sh);
+      dataUrl = slice.toDataURL();
+    } catch (_) { return; }
+
+    const defs = c2s.__defs;
+    const pat = c2s.__document.createElementNS(xmlns, 'pattern');
+    pat.setAttribute('id', region.patternId);
+    pat.setAttribute('patternUnits', 'userSpaceOnUse');
+    pat.setAttribute('x', String(bb.x));
+    pat.setAttribute('y', String(bb.y));
+    pat.setAttribute('width',  String(bb.w));
+    pat.setAttribute('height', String(bb.h));
+    const img = c2s.__document.createElementNS(xmlns, 'image');
+    img.setAttribute('x', '0');
+    img.setAttribute('y', '0');
+    img.setAttribute('width',  String(bb.w));
+    img.setAttribute('height', String(bb.h));
+    img.setAttributeNS(xlink, 'xlink:href', dataUrl);
+    img.setAttribute('href', dataUrl);
+    // `preserveAspectRatio="none"` so the slice stretches to fit even when
+    // the canvas-clipping math gave us a slightly different aspect than bbox.
+    img.setAttribute('preserveAspectRatio', 'none');
+    pat.appendChild(img);
+    defs.appendChild(pat);
+  };
+
+  const emitSharedRaster = () => {
+    if (!sharedRasterCanvas || !sharedRasterHasContent) return;
+    try {
+      const dataUrl = sharedRasterCanvas.toDataURL();
+      const defs = c2s.__defs;
+      const pat = c2s.__document.createElementNS(xmlns, 'pattern');
+      pat.setAttribute('id', SHARED_RASTER_PATTERN_ID);
+      pat.setAttribute('patternUnits', 'userSpaceOnUse');
+      pat.setAttribute('x', '0'); pat.setAttribute('y', '0');
+      pat.setAttribute('width', String(w)); pat.setAttribute('height', String(h));
+      const img = c2s.__document.createElementNS(xmlns, 'image');
+      img.setAttribute('x', '0'); img.setAttribute('y', '0');
+      img.setAttribute('width', String(w)); img.setAttribute('height', String(h));
+      img.setAttributeNS(xlink, 'xlink:href', dataUrl);
+      img.setAttribute('href', dataUrl);
+      pat.appendChild(img);
+      defs.appendChild(pat);
+    } catch (_) { /* CORS-tainted or OOM */ }
+  };
+  let inRasterRegion = false;
+
+  for (let i = startIdx; i < ops.length; i++) {
     const op = ops[i];
+
+    // Raster-region markers.
+    if (op[0] === 2) {
+      if (op[1] === 'beginRaster') {
+        const meta = op[2];
+        if (meta && meta.bbox && meta.patternId) {
+          ensureRegionCanvas();
+          activeRegion = { bbox: meta.bbox, patternId: meta.patternId, hasContent: false };
+        } else {
+          ensureSharedRaster();
+          activeRegion = null;
+        }
+        inRasterRegion = true;
+      } else if (op[1] === 'endRaster') {
+        if (activeRegion) {
+          emitRegionPattern(activeRegion);
+          activeRegion = null;
+        }
+        inRasterRegion = false;
+      }
+      continue;
+    }
+
+    // Synthetic vector op (from p5.pattern hooks etc.) — emit on c2s as a
+    // shape filled with its own per-call <pattern> (or the shared/legacy
+    // pattern, or a solid color, depending on payload).
+    if (op[0] === 3) {
+      try {
+        replaySyntheticVector(c2s, op[1], op[2], /* useSharedPattern (fallback) */ true);
+      } catch (e) {
+        if (typeof window !== 'undefined') {
+          window.__p5ExportSynthErr = (window.__p5ExportSynthErr || 0) + 1;
+          window.__p5ExportSynthErrMsg = String(e && e.message || e);
+        }
+      }
+      continue;
+    }
+
+    const target = inRasterRegion
+      ? (activeRegion ? regionCtx : sharedRasterCtx)
+      : c2s;
+    if (inRasterRegion && op[0] === 0) {
+      if (activeRegion) activeRegion.hasContent = true;
+      else sharedRasterHasContent = true;
+    }
+
     try {
       if (op[0] === 0) {
         if (op[1] === 'setTransform') {
           const a = op[2];
-          c2s.setTransform(a[0] * inv, a[1] * inv, a[2] * inv, a[3] * inv, a[4] * inv, a[5] * inv);
+          if (target === c2s) {
+            // For canvas2svg we cancel out p5's setTransform-then-scale
+            // pixel-density pair (see big comment above).
+            target.setTransform(a[0] * inv, a[1] * inv, a[2] * inv, a[3] * inv, a[4] * inv, a[5] * inv);
+          } else {
+            // For the raster ctx, replay verbatim — it's a native Canvas2D
+            // and we set up its matrix to mirror p5's actual rendering.
+            target.setTransform(a[0], a[1], a[2], a[3], a[4], a[5]);
+          }
         } else {
-          const f = c2s[op[1]];
-          if (typeof f === 'function') f.apply(c2s, op[2]);
+          const f = target[op[1]];
+          if (typeof f === 'function') f.apply(target, op[2]);
         }
       } else {
         // Translate fillStyle / strokeStyle to rgba() if it's 8-digit hex.
         if (op[1] === 'fillStyle' || op[1] === 'strokeStyle') {
-          c2s[op[1]] = normalizeColorForC2S(op[2]);
+          target[op[1]] = target === c2s
+            ? normalizeColorForC2S(op[2])
+            : op[2]; // native canvas understands 8-digit hex
+        } else if (op[1] === 'globalCompositeOperation') {
+          target[op[1]] = op[2];
+          // canvas2svg has no SVG mapping for blend modes — stamp CSS
+          // `mix-blend-mode` on the current group when writing vector. The
+          // native canvas (raster path) honors the property directly.
+          if (target === c2s) {
+            const mode = op[2];
+            const el = c2s.__currentElement;
+            if (el && el.setAttribute && mode && mode !== 'source-over') {
+              const existing = el.getAttribute('style') || '';
+              if (existing.indexOf('mix-blend-mode') === -1) {
+                const sep = existing && !existing.trim().endsWith(';') ? ';' : '';
+                el.setAttribute('style', existing + sep + 'mix-blend-mode:' + mode);
+              }
+            }
+          }
         } else {
-          c2s[op[1]] = op[2];
+          target[op[1]] = op[2];
         }
       }
     } catch (_) {
-      // Skip ops canvas2svg can't replay (gradients, patterns, ImageBitmaps, etc.).
+      // Skip ops the destination can't replay (gradients, patterns, ImageBitmaps, etc.).
     }
   }
+  // Defensive: if the last op was beginRaster with no closing endRaster,
+  // still emit whatever we captured so the SVG isn't missing patterns.
+  if (activeRegion) emitRegionPattern(activeRegion);
+  // Legacy: emit the single shared raster (if used) so old beginRasterRegion
+  // calls without bbox metadata still render correctly.
+  emitSharedRaster();
   return c2s.getSerializedSvg();
 }
 
@@ -352,10 +670,70 @@ export function attachSVGExport(p5, fn, lifecycles) {
   fn.saveSVG = function (filename, opts = {}) {
     let markup;
     const canRecord = !!this._p5ExportSVGRecorder;
-    if (opts.raster || !canRecord) {
+    // Vector replay of an extremely deep op log (e.g., pattern-fill
+    // sketches that draw millions of tiny shapes) produces a multi-hundred-
+    // megabyte SVG that no viewer can open. Auto-fall-back to whole-canvas
+    // raster above this threshold — but count only the ops that will
+    // ACTUALLY be replayed as vector after the opaque-clear trim runs and
+    // after raster regions are excluded. Otherwise sketches with an opaque
+    // background (which keeps just one frame in the SVG) get falsely
+    // flagged as "too big" based on the full multi-frame op log.
+    const HUGE_OPS_THRESHOLD = 100000;
+    let vectorOpCount = 0;
+    if (canRecord) {
+      // Snapshot so the count we measure here matches the one replayToSVG
+      // will see (a live array could grow mid-iteration and lie about the
+      // vector op count).
+      const allOps = this._p5ExportSVGRecorder.ops.slice();
+      const logicalW = this.width || 100;
+      const logicalH = this.height || 100;
+      const clearIdx = findLastOpaqueClear(allOps, logicalW, logicalH);
+      // Walk backwards from clearIdx to find the matching save() — that's
+      // the actual start of the kept-region in replayToSVG.
+      let trimStart = 0;
+      if (clearIdx > 0) {
+        let depth = 0;
+        for (let i = clearIdx - 1; i >= 0; i--) {
+          if (allOps[i][0] === 0) {
+            if (allOps[i][1] === 'restore') depth++;
+            else if (allOps[i][1] === 'save') {
+              if (depth === 0) { trimStart = i; break; }
+              depth--;
+            }
+          }
+        }
+      }
+      let inRaster = false;
+      for (let i = trimStart; i < allOps.length; i++) {
+        const op = allOps[i];
+        if (op[0] === 2) {
+          if (op[1] === 'beginRaster') inRaster = true;
+          else if (op[1] === 'endRaster') inRaster = false;
+          continue;
+        }
+        if (!inRaster) vectorOpCount++;
+      }
+    }
+    const tooBigForVector =
+      canRecord && !opts.forceVector && vectorOpCount > HUGE_OPS_THRESHOLD;
+
+    if (opts.raster || !canRecord || tooBigForVector) {
       const canvas = getCanvas(this);
       if (!canvas) throw new Error('[p5.export] saveSVG: no canvas found');
-      if (!canRecord && !opts.raster) {
+      if (tooBigForVector) {
+        const msg =
+          `SVG fell back to raster — the sketch produced ${vectorOpCount.toLocaleString()} vector ops after trimming, ` +
+          `which would be unmanageable as vector (most viewers crash above ~100k paths).\n\n` +
+          `Options:\n` +
+          `  • Wrap expensive draws in beginRasterRegion() / endRasterRegion() to make the result hybrid.\n` +
+          `  • Pass { forceVector: true } to override and accept the giant file.\n` +
+          `  • Pass { silent: true } to suppress this dialog.`;
+        console.warn('[p5.export]', msg);
+        if (!opts.silent && typeof window !== 'undefined' && typeof window.alert === 'function') {
+          // Defer so the alert doesn't block the SVG download.
+          setTimeout(() => window.alert('[p5.export]\n\n' + msg), 0);
+        }
+      } else if (!canRecord && !opts.raster) {
         console.info('[p5.export] No SVG recording available (likely a WebGL sketch). Falling back to raster-in-SVG.');
       }
       markup = rasterSVG(canvas);
@@ -381,6 +759,40 @@ export function attachSVGExport(p5, fn, lifecycles) {
   };
 
   /**
+   * Mark the start of a region whose draw operations should be RASTERIZED
+   * (embedded as a single PNG `<image>`) instead of replayed as vector in
+   * the SVG. Useful for hybrid output: cheap geometry stays as editable
+   * paths while expensive pattern fills / noise textures / 1000-shape
+   * builds become a single image. Pair with `endRasterRegion()`.
+   *
+   * Example:
+   *   function setup() {
+   *     createCanvas(800, 800);
+   *     beginRasterRegion();
+   *     rectPattern(0, 0, 800, 800); // p5.pattern noiseGrad — many ops
+   *     endRasterRegion();
+   *     // subsequent geometry stays vector
+   *   }
+   */
+  fn.beginRasterRegion = function () {
+    if (this._p5ExportSVGRecorder) this._p5ExportSVGRecorder.ops.push([2, 'beginRaster']);
+  };
+  fn.endRasterRegion = function () {
+    if (this._p5ExportSVGRecorder) this._p5ExportSVGRecorder.ops.push([2, 'endRaster']);
+  };
+
+  /**
+   * Convenience helper: run a function inside a raster region.
+   * `rasterize(() => { rectPattern(...); })` is shorthand for
+   * `beginRasterRegion(); rectPattern(...); endRasterRegion();`.
+   */
+  fn.rasterize = function (fn) {
+    this.beginRasterRegion();
+    try { return fn.call(this); }
+    finally { this.endRasterRegion(); }
+  };
+
+  /**
    * Configure how many of the most recent frames the SVG recorder keeps.
    * Pass `Infinity` or a negative number to disable the cap (not
    * recommended on long-running sketches — memory grows without bound).
@@ -396,8 +808,41 @@ export function attachSVGExport(p5, fn, lifecycles) {
     }
   };
 
+  // Install the recorder RIGHT AFTER createCanvas runs so the rest of the
+  // user's setup() — including background(), pattern fills, and any other
+  // drawing — gets captured too. The earlier postsetup-only install missed
+  // setup's content entirely, leaving the SVG with only what draw() drew.
+  // p5 calls createCanvas internally if the user doesn't, so this catches
+  // every sketch.
+  const origCreateCanvas = fn.createCanvas;
+  if (typeof origCreateCanvas === 'function') {
+    fn.createCanvas = function (...args) {
+      const result = origCreateCanvas.apply(this, args);
+      // A new createCanvas means a fresh renderer — clear any prior recorder
+      // so we don't carry over a now-orphaned proxy.
+      this._p5ExportSVGRecorder = null;
+      installRecorder(this);
+      return result;
+    };
+  }
+
   if (lifecycles && typeof lifecycles === 'object') {
-    // Install the recorder once setup() has run (the renderer exists by then).
+    // Hook p5.pattern's drawing functions BEFORE user setup runs, so when
+    // the sketch calls rectPattern/ellipsePattern/etc. our wrappers emit a
+    // synthetic vector op into the recorder alongside the rasterized noise.
+    // p5.pattern's <script defer> has executed by presetup; the wrap is
+    // idempotent so re-running is harmless.
+    const prevPresetup = lifecycles.presetup;
+    lifecycles.presetup = function () {
+      if (typeof prevPresetup === 'function') prevPresetup.call(this);
+      // Pass the instance so wrapPatternPlugin can also overwrite the
+      // global-mode bound window functions p5 cached at construction time.
+      try { wrapPatternPlugin(p5, this); } catch (_) { /* p5.pattern not loaded; fine */ }
+    };
+
+    // Belt-and-suspenders: also try installing in postsetup in case some
+    // edge case bypassed our createCanvas wrapper (e.g., user assigning
+    // the renderer directly).
     const prevSetup = lifecycles.postsetup;
     lifecycles.postsetup = function () {
       if (typeof prevSetup === 'function') prevSetup.call(this);

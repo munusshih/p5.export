@@ -42,8 +42,8 @@ page.on('pageerror', (err) => console.error('[browser:error]', err.message));
 
 await page.goto('http://localhost:5173/examples/index.html', { waitUntil: 'networkidle' });
 
-// 3) Wait ~1 second so the trail accumulates real frames.
-await sleep(1200);
+// 3) Wait long enough for async setup (image load) + several draw frames.
+await sleep(2500);
 
 // 4) Inside the page, call saveSVG() but intercept the download to get the markup.
 const { markup, recSnapshot } = await page.evaluate(() => {
