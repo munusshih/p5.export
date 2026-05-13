@@ -74,9 +74,11 @@ function makeRouteHandler(pagePath) {
     try {
       const r = await route.fetch();
       let body = await r.text();
-      // Inject the bundle script as the FIRST child of <head>, so it
-      // initializes before any of the sketch's own <script> tags. If
-      // the page has no <head>, prepend a minimal one.
+      // Skip injection if the page already includes our addon — running
+      // two copies of `p5.export` would register the addon twice.
+      if (/p5\.export(\.min)?\.js/.test(body)) {
+        return route.continue();
+      }
       if (/<head[^>]*>/i.test(body)) {
         body = body.replace(/<head([^>]*)>/i, `<head$1>${bundleTag}`);
       } else if (/<html[^>]*>/i.test(body)) {
@@ -100,21 +102,43 @@ async function runOne(url, slug, waitMs) {
   const sketchDir = resolve(outDir, slug);
   mkdirSync(sketchDir, { recursive: true });
 
+  // Smaller viewport for the particle-image sketch — it scales drawing
+  // work to `windowWidth × windowHeight` and tips Chromium into OOM at
+  // 1200² × deviceScaleFactor 2 (canvas backing store grows to 90 MB+
+  // before factoring in pg/pg2 graphics buffers). 600² × DSF 1 is still
+  // enough to verify exports without crashing the test runner.
+  const heavySketch = /particle-image/.test(slug);
   const ctx = await browser.newContext({
-    viewport: { width: 1200, height: 1200 },
-    deviceScaleFactor: 2
+    viewport: heavySketch ? { width: 600, height: 600 } : { width: 1200, height: 1200 },
+    deviceScaleFactor: heavySketch ? 1 : 2
   });
   await ctx.route('**/*.html', makeRouteHandler(url));
   const page = await ctx.newPage();
   const pageErrors = [];
-  page.on('pageerror', (err) => pageErrors.push(err.message));
+  page.on('pageerror', (err) => pageErrors.push(`${err.message}\n${err.stack || ''}`));
   page.on('console', (msg) => {
     if (msg.type() === 'error') pageErrors.push('console.error: ' + msg.text());
   });
   let crashed = false;
   page.on('crash', () => { crashed = true; });
 
-  await page.goto(`http://localhost:5173${url}`, { waitUntil: 'networkidle' });
+  await page.goto(`http://localhost:5173${url}`, {
+    // `networkidle` deadlocks for sketches that load resources during draw
+    // (e.g., img.get() copy that triggers internal reads). Use the
+    // earlier event and rely on the sleep below.
+    waitUntil: heavySketch ? 'domcontentloaded' : 'networkidle'
+  });
+  // For heavy sketches, pause the draw loop ASAP so the page doesn't run
+  // away with CPU/memory before we have a chance to read the canvas.
+  if (heavySketch) {
+    await sleep(800);
+    try {
+      await page.evaluate(() => {
+        const inst = window.p5 && window.p5.instance;
+        if (inst && typeof inst.noLoop === 'function') inst.noLoop();
+      });
+    } catch (_) {}
+  }
   await sleep(waitMs);
 
   // Sketch / library readiness snapshot.
@@ -151,7 +175,17 @@ async function runOne(url, slug, waitMs) {
     status.errors.push('no canvas element');
   }
 
-  // 2. Run each export format inside the page.
+  // 2. Pause heavy sketches BEFORE exports so a runaway draw loop doesn't
+  //    starve the page.evaluate callback. Real users with a "Save" button
+  //    don't have this problem (the click handler runs out of band), but
+  //    the headless test runner needs cooperative scheduling.
+  await page.evaluate(() => {
+    const inst = window.p5 && window.p5.instance;
+    if (inst && typeof inst.noLoop === 'function') inst.noLoop();
+  });
+  await sleep(100);
+
+  // 3. Run each export format inside the page.
   // Intercept blob downloads so we get the bytes without filesystem dialogs.
   async function tryExport(callExpr) {
     return page.evaluate(({ callExpr }) => new Promise((resolve) => {
@@ -200,7 +234,7 @@ async function runOne(url, slug, waitMs) {
     { key: 'png',  ext: 'png',  callExpr: `window.saveImage && window.saveImage('png', 'out')` },
     { key: 'jpg',  ext: 'jpg',  callExpr: `window.saveImage && window.saveImage('jpg', 'out')` },
     { key: 'webp', ext: 'webp', callExpr: `window.saveImage && window.saveImage('webp', 'out')` },
-    { key: 'svg',  ext: 'svg',  callExpr: `window.saveSVG && window.saveSVG('out')` }
+    { key: 'svg',  ext: 'svg',  callExpr: `window.saveSVG && window.saveSVG('out', { silent: true })` }
   ];
 
   for (const e of exports) {
@@ -254,8 +288,16 @@ async function runOne(url, slug, waitMs) {
 }
 
 for (const [url, slug, waitMs] of sketches) {
+  // Wrap each sketch run in a Promise.race so a hung page (sketch starved
+  // by its own draw loop, crashed Chromium target, etc.) doesn't deadlock
+  // the whole harness.
+  const PER_SKETCH_TIMEOUT_MS = 120000;
+  const runPromise = runOne(url, slug, waitMs);
+  const timeoutPromise = new Promise((_, reject) =>
+    setTimeout(() => reject(new Error(`harness timeout after ${PER_SKETCH_TIMEOUT_MS / 1000}s`)), PER_SKETCH_TIMEOUT_MS)
+  );
   try {
-    await runOne(url, slug, waitMs);
+    await Promise.race([runPromise, timeoutPromise]);
   } catch (err) {
     const sketchDir = resolve(outDir, slug);
     try { mkdirSync(sketchDir, { recursive: true }); } catch (_) {}

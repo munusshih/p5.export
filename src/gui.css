@@ -1,19 +1,25 @@
+/* p5.export GUI — small surface area, intentionally minimal CSS. */
+
 .p5export-panel {
   position: fixed;
   top: 16px;
   right: 16px;
   z-index: 99999;
-  width: 280px;
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-  font-size: 12px;
-  color: #e6e6e6;
-  background: rgba(20, 20, 22, 0.92);
-  backdrop-filter: blur(8px);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 10px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  width: 240px;
+  font: 12px ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  color: #1c1d20;
+  background: #fff;
+  border: 1px solid #ebebee;
+  border-radius: 8px;
+  box-shadow: 0 4px 16px -6px rgba(20, 22, 28, 0.08);
   user-select: none;
   overflow: hidden;
+}
+/* Default box-sizing is content-box on inputs/selects, which makes
+   `width: 100%` plus padding overflow the grid column. Reset everything
+   inside the panel to border-box so 100% means 100%. */
+.p5export-panel *, .p5export-panel *::before, .p5export-panel *::after {
+  box-sizing: border-box;
 }
 
 .p5export-header {
@@ -21,112 +27,157 @@
   align-items: center;
   justify-content: space-between;
   padding: 10px 12px;
-  background: rgba(255, 255, 255, 0.04);
-  cursor: move;
-  font-weight: 600;
+  cursor: grab;
 }
-.p5export-header .p5export-title { letter-spacing: 0.02em; }
+.p5export-title { font-weight: 500; }
 .p5export-toggle {
   appearance: none;
   background: transparent;
   border: 0;
-  color: inherit;
   cursor: pointer;
+  color: #7a7c82;
+  font: inherit;
   font-size: 14px;
-  line-height: 1;
-  padding: 2px 6px;
+  padding: 0 4px;
 }
 
 .p5export-tabs {
   display: flex;
-  background: rgba(0, 0, 0, 0.18);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  gap: 16px;
+  padding: 0 12px;
+  border-bottom: 1px solid #ebebee;
 }
 .p5export-tab {
-  flex: 1;
   appearance: none;
   background: transparent;
   border: 0;
-  color: rgba(255, 255, 255, 0.55);
-  padding: 9px 0;
+  border-bottom: 1px solid transparent;
+  margin-bottom: -1px;
+  padding: 6px 0;
+  color: #7a7c82;
   font: inherit;
   cursor: pointer;
-  border-bottom: 2px solid transparent;
-  letter-spacing: 0.02em;
 }
-.p5export-tab:hover { color: rgba(255, 255, 255, 0.85); }
-.p5export-tab.is-active {
-  color: #fff;
-  border-bottom-color: #2b6cff;
-  background: rgba(255, 255, 255, 0.03);
-}
+.p5export-tab.is-active { color: #1c1d20; border-bottom-color: #1c1d20; }
 
-.p5export-body {
-  padding: 10px 12px 12px;
-}
+.p5export-body { padding: 12px; }
 .p5export-panel.is-collapsed .p5export-body,
 .p5export-panel.is-collapsed .p5export-tabs { display: none; }
 
-.p5export-view {
+/* `:not([hidden])` so our `display: flex` doesn't override the UA's
+   `[hidden] { display: none }` (same specificity, ours wins on order
+   otherwise — and we want the attribute to hide the view). */
+.p5export-view:not([hidden]) {
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
 
 .p5export-row {
-  display: flex;
+  display: grid;
+  grid-template-columns: 60px 1fr;
   align-items: center;
-  justify-content: space-between;
   gap: 8px;
 }
-.p5export-row label { opacity: 0.8; min-width: 70px; }
+.p5export-row label { color: #7a7c82; }
 
+/* Inputs and selects share every visual property — keep them in one rule. */
 .p5export-input,
 .p5export-select {
-  flex: 1;
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  color: inherit;
-  padding: 5px 7px;
-  border-radius: 6px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid #ebebee;
+  border-radius: 4px;
+  background: #fff;
   font: inherit;
-  outline: none;
-  min-width: 0;
+  color: inherit;
 }
-.p5export-input:focus, .p5export-select:focus { border-color: rgba(255, 255, 255, 0.25); }
+.p5export-input::placeholder { color: #7a7c82; }
+.p5export-select { cursor: pointer; }
 
 .p5export-btn {
-  appearance: none;
-  background: #2b6cff;
+  padding: 8px;
   border: 0;
-  color: white;
-  padding: 8px 8px;
-  border-radius: 6px;
+  border-radius: 4px;
+  background: #1c1d20;
+  color: #fff;
   font: inherit;
-  font-weight: 600;
   cursor: pointer;
-  margin-top: 2px;
 }
-.p5export-btn:hover { background: #1f5be0; }
-.p5export-btn.is-secondary { background: rgba(255, 255, 255, 0.08); color: #e6e6e6; }
-.p5export-btn.is-secondary:hover { background: rgba(255, 255, 255, 0.14); }
-.p5export-btn.is-danger { background: #e0463a; }
-.p5export-btn.is-danger:hover { background: #c93b30; }
-.p5export-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.p5export-btn.is-ghost {
+  background: transparent;
+  color: #1c1d20;
+  border: 1px solid #ebebee;
+}
+.p5export-btn.is-danger { background: #b9322a; }
+.p5export-btn:disabled { opacity: 0.35; cursor: not-allowed; }
 
-.p5export-grid-3 {
-  display: grid;
-  grid-template-columns: 1fr 1fr 1fr;
-  gap: 6px;
-  margin-top: 2px;
-}
+.p5export-status { color: #7a7c82; }
+.p5export-status.is-error { color: #b9322a; }
+/* `hidden` rather than zero-height: the empty default state takes no
+   vertical space at all (no min-height to reserve). */
+.p5export-status[hidden] { display: none; }
 
-.p5export-status {
-  font-size: 11px;
-  opacity: 0.75;
-  min-height: 14px;
-  line-height: 1.4;
+/* Video preview */
+.p5export-preview:not([hidden]) { display: flex; flex-direction: column; gap: 6px; }
+.p5export-preview-canvas {
+  display: block;
+  width: 100%;
+  border: 1px solid #ebebee;
+  border-radius: 4px;
+  image-rendering: pixelated;
 }
-.p5export-status.is-active { color: #ffb84d; opacity: 1; }
-.p5export-status.is-error  { color: #ff7766;  opacity: 1; }
-.p5export-status.is-success { color: #7bd97f; opacity: 1; }
+.p5export-preview-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  /* Vertical breathing room above and below the row so it doesn't crowd
+     the preview canvas above or the export button below. */
+  padding: 6px 0;
+}
+/* Just the icon — no border, no fill, no fixed-size button frame.
+   Hover bumps opacity instead of changing color/background. */
+.p5export-play {
+  width: 11px;
+  height: 11px;
+  border: 0;
+  background: transparent;
+  color: #1c1d20;
+  cursor: pointer;
+  padding: 0;
+  opacity: 0.7;
+}
+.p5export-play:hover { opacity: 1; }
+.p5export-play svg { width: 100%; height: 100%; display: block; }
+.p5export-timeline {
+  flex: 1;
+  height: 2px;
+  appearance: none;
+  -webkit-appearance: none;
+  background: #ebebee;
+  border-radius: 999px;
+  cursor: pointer;
+  outline: 0;
+}
+/* IMPORTANT: -webkit-slider-thumb and -moz-range-thumb MUST be in
+   separate rules. Putting both selectors in one comma-grouped rule
+   makes the browser throw the whole rule away when it can't parse the
+   other engine's pseudo-element, so the default blue thumb shows up.
+   See: https://css-tricks.com/sliding-nightmare-understanding-range-input */
+.p5export-timeline::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 8px; height: 8px;
+  border: 0;
+  border-radius: 50%;
+  background: #1c1d20;
+  cursor: grab;
+}
+.p5export-timeline::-moz-range-thumb {
+  width: 8px; height: 8px;
+  border: 0;
+  border-radius: 50%;
+  background: #1c1d20;
+  cursor: grab;
+}
+.p5export-time { color: #7a7c82; font-variant-numeric: tabular-nums; }

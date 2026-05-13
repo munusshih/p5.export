@@ -92,7 +92,7 @@ function wrap(proto, name, computeShape) {
         const color = pickPaletteColor(this);
         injectVector(this, shape.kind, { ...shape, color, patternId });
       }
-    } catch (_) { /* never block the actual call */ }
+    } catch (_) { /* never block the user's call */ }
     const wrapping = !!this._p5ExportSVGRecorder && !!patternId && !!shape;
     if (wrapping) injectBeginRaster(this, { bbox: shape, patternId });
     try {
@@ -127,8 +127,14 @@ export function wrapPatternPlugin(p5, p5Instance) {
   if (!p5 || !p5.prototype) return false;
   const proto = p5.prototype;
   if (typeof proto.rectPattern !== 'function') return false; // p5.pattern not loaded
-  if (proto.__p5ExportPatternHooksInstalled) return true;
-  proto.__p5ExportPatternHooksInstalled = true;
+  // Install the prototype-level wrap once. The window-global rebind below
+  // runs EVERY time, because in p5 1.x global mode the `beforeSetup` hook
+  // fires with `this=window` (not the instance), so the FIRST call to
+  // wrapPatternPlugin can't reach the instance to perform the rebind. A
+  // later call from our createCanvas wrap DOES have the instance and
+  // needs to re-bind even though prototype hooks are already installed.
+  const alreadyInstalled = !!proto.__p5ExportPatternHooksInstalled;
+  if (!alreadyInstalled) proto.__p5ExportPatternHooksInstalled = true;
 
   // Bridge p5 2.0's renderer states → the underscore-prefixed properties
   // that p5.pattern (a p5 1.x plugin) reads directly on the renderer.
@@ -152,61 +158,76 @@ export function wrapPatternPlugin(p5, p5Instance) {
     }
   }
 
-  wrap(proto, 'rectPattern', (inst, a) => ({
-    kind: 'rect', ...modeAdjust(a[0], a[1], a[2], a[3], readRectMode(inst))
-  }));
-  wrap(proto, 'squarePattern', (inst, a) => ({
-    kind: 'rect', ...modeAdjust(a[0], a[1], a[2], a[2], readRectMode(inst))
-  }));
+  if (!alreadyInstalled) {
+    wrap(proto, 'rectPattern', (inst, a) => ({
+      kind: 'rect', ...modeAdjust(a[0], a[1], a[2], a[3], readRectMode(inst))
+    }));
+    wrap(proto, 'squarePattern', (inst, a) => ({
+      kind: 'rect', ...modeAdjust(a[0], a[1], a[2], a[2], readRectMode(inst))
+    }));
 
-  wrap(proto, 'ellipsePattern', (inst, a) => ({
-    kind: 'ellipse', ...modeAdjust(a[0], a[1], a[2], a[3], readEllipseMode(inst))
-  }));
-  wrap(proto, 'circlePattern', (inst, a) => ({
-    kind: 'ellipse', ...modeAdjust(a[0], a[1], a[2], a[2], readEllipseMode(inst))
-  }));
+    wrap(proto, 'ellipsePattern', (inst, a) => ({
+      kind: 'ellipse', ...modeAdjust(a[0], a[1], a[2], a[3], readEllipseMode(inst))
+    }));
+    wrap(proto, 'circlePattern', (inst, a) => ({
+      kind: 'ellipse', ...modeAdjust(a[0], a[1], a[2], a[2], readEllipseMode(inst))
+    }));
 
-  // Arc, triangle, quad — vector path matches the actual outline; the
-  // raster region is sized to the shape's tight bounding box so the
-  // <pattern> only carries that call's pixels.
-  wrap(proto, 'arcPattern', (inst, a) => ({
-    kind: 'ellipse', ...modeAdjust(a[0], a[1], a[2], a[3], readEllipseMode(inst))
-  }));
-  wrap(proto, 'trianglePattern', (inst, a) => {
-    const xs = [a[0], a[2], a[4]], ys = [a[1], a[3], a[5]];
-    const minX = Math.min(...xs), maxX = Math.max(...xs);
-    const minY = Math.min(...ys), maxY = Math.max(...ys);
-    return {
-      kind: 'polygon',
-      points: [[a[0], a[1]], [a[2], a[3]], [a[4], a[5]]],
-      x: minX, y: minY, w: maxX - minX, h: maxY - minY
-    };
-  });
-  wrap(proto, 'quadPattern', (inst, a) => {
-    const xs = [a[0], a[2], a[4], a[6]], ys = [a[1], a[3], a[5], a[7]];
-    const minX = Math.min(...xs), maxX = Math.max(...xs);
-    const minY = Math.min(...ys), maxY = Math.max(...ys);
-    return {
-      kind: 'polygon',
-      points: [[a[0], a[1]], [a[2], a[3]], [a[4], a[5]], [a[6], a[7]]],
-      x: minX, y: minY, w: maxX - minX, h: maxY - minY
-    };
-  });
+    wrap(proto, 'arcPattern', (inst, a) => ({
+      kind: 'ellipse', ...modeAdjust(a[0], a[1], a[2], a[3], readEllipseMode(inst))
+    }));
+    wrap(proto, 'trianglePattern', (inst, a) => {
+      const xs = [a[0], a[2], a[4]], ys = [a[1], a[3], a[5]];
+      const minX = Math.min(...xs), maxX = Math.max(...xs);
+      const minY = Math.min(...ys), maxY = Math.max(...ys);
+      return {
+        kind: 'polygon',
+        points: [[a[0], a[1]], [a[2], a[3]], [a[4], a[5]]],
+        x: minX, y: minY, w: maxX - minX, h: maxY - minY
+      };
+    });
+    wrap(proto, 'quadPattern', (inst, a) => {
+      const xs = [a[0], a[2], a[4], a[6]], ys = [a[1], a[3], a[5], a[7]];
+      const minX = Math.min(...xs), maxX = Math.max(...xs);
+      const minY = Math.min(...ys), maxY = Math.max(...ys);
+      return {
+        kind: 'polygon',
+        points: [[a[0], a[1]], [a[2], a[3]], [a[4], a[5]], [a[6], a[7]]],
+        x: minX, y: minY, w: maxX - minX, h: maxY - minY
+      };
+    });
+  }
 
-  // Re-bind the window globals. p5 2.0 already cached bind(instance) copies
-  // of the originals; overwrite them with bind(instance) copies of our
-  // patched versions so the user's global `rectPattern(…)` calls actually
-  // route through our wrap.
-  const instance = p5Instance || (typeof window !== 'undefined' && p5.instance);
+  // Re-bind the window globals. p5 already cached bind(instance) copies of
+  // the original (unwrapped) prototype methods on window at construction
+  // time — overwrite those bindings so user-level global calls route
+  // through our wrap. We use a GETTER (not a value) so the binding stays
+  // canonical: every access to `window.rectPattern` resolves to the
+  // current `p5.prototype.rectPattern` bound to the instance. This makes
+  // the rebind survive p5 1.x's `friendlyBindGlobal` even if that fires
+  // AFTER our hook, and lets a write `window.rectPattern = …` (from
+  // user code or tests) silently no-op rather than silently un-hooking
+  // the patterns. p5 2.0 doesn't need any of this — its bindGlobal runs
+  // before user setup, after addons register — but a single, robust path
+  // serves both versions.
+  const instance =
+    (p5Instance && p5Instance._isGlobal && p5Instance) ||
+    (typeof window !== 'undefined' && window.p5 && window.p5.instance) ||
+    null;
   if (instance && instance._isGlobal && typeof window !== 'undefined') {
     for (const name of PATTERN_FN_NAMES) {
-      const fn = proto[name];
-      if (typeof fn !== 'function') continue;
-      Object.defineProperty(window, name, {
-        configurable: true,
-        enumerable: true,
-        value: fn.bind(instance)
-      });
+      const protoFn = proto[name];
+      if (typeof protoFn !== 'function') continue;
+      try {
+        // Snapshot the bound wrap once; reuse for every read.
+        let boundFn = protoFn.bind(instance);
+        Object.defineProperty(window, name, {
+          configurable: true,
+          enumerable: true,
+          get() { return boundFn; },
+          set(_v) { /* swallow — keep our hook in place */ }
+        });
+      } catch (_) { /* getter-only or otherwise locked — just ignore */ }
     }
   }
 

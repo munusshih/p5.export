@@ -1,4 +1,5 @@
 import css from './gui.css?inline';
+import { isWebGL } from './utils/canvas.js';
 
 // Inject the GUI stylesheet on first import so the UMD drop-in needs no
 // CSS sidecar.
@@ -19,51 +20,99 @@ const IMAGE_FORMATS = [
   { value: 'svg',  label: 'SVG (vector)' },
   { value: 'pdf',  label: 'PDF (vector)' }
 ];
-
+const WEBGL_FORMATS = [
+  { value: 'stl', label: 'STL (3D)' },
+  { value: 'obj', label: 'OBJ (3D)' }
+];
+const VIDEO_FORMATS = [
+  { value: 'webm', label: 'WebM (video)' },
+  { value: 'mp4',  label: 'MP4 (video)' },
+  { value: 'webp', label: 'WebP (animation)' },
+  { value: 'gif',  label: 'GIF (animation)' }
+];
 const SCALE_OPTIONS = [
   { value: '1', label: '1×' },
   { value: '2', label: '2×' },
   { value: '3', label: '3×' },
   { value: '4', label: '4×' }
 ];
-
-/** Affected formats: raster only. Vector formats ignore scale. */
 const SCALE_APPLIES_TO_IMAGE = new Set(['png', 'jpg', 'webp', 'pdf']);
 
-function buildScaleSelect() {
-  return h('select', { class: 'p5export-select' },
-    SCALE_OPTIONS.map((o) => h('option', { value: o.value }, o.label))
-  );
-}
+const PLAY_ICON  = '<path d="M2 1.2 L9 5 L2 8.8 Z" fill="currentColor"/>';
+const PAUSE_ICON = '<rect x="2" y="1.5" width="2" height="7" rx="0.5" fill="currentColor"/>' +
+                   '<rect x="6" y="1.5" width="2" height="7" rx="0.5" fill="currentColor"/>';
 
-/** Tiny DOM helper. */
-function h(tag, attrs = {}, children = []) {
-  const el = document.createElement(tag);
-  for (const [k, v] of Object.entries(attrs)) {
-    if (k === 'class') el.className = v;
-    else if (k === 'style') Object.assign(el.style, v);
-    else if (k.startsWith('on') && typeof v === 'function') el.addEventListener(k.slice(2), v);
-    else if (v !== false && v != null) el.setAttribute(k, v);
-  }
-  for (const child of [].concat(children)) {
-    if (child == null) continue;
-    el.appendChild(typeof child === 'string' ? document.createTextNode(child) : child);
-  }
-  return el;
-}
+// The whole panel as a single HTML template — far easier to scan than the
+// imperative `h()` calls we had before. Elements that JS needs to read
+// or mutate are tagged with `data-el="…"` and pulled into `this.<name>`
+// in the constructor. Click handlers are wired via `data-action="…"`.
+const PANEL_HTML = `
+<div class="p5export-panel">
+  <div class="p5export-header" data-el="header">
+    <span class="p5export-title" data-el="title">p5.export</span>
+    <button class="p5export-toggle" data-action="toggleCollapsed" title="Collapse">−</button>
+  </div>
 
-const row = (label, input) =>
-  h('div', { class: 'p5export-row' }, [h('label', {}, label), input]);
+  <div class="p5export-tabs">
+    <button class="p5export-tab is-active" data-tab="image">Image</button>
+    <button class="p5export-tab" data-tab="video">Video</button>
+  </div>
+
+  <div class="p5export-body">
+    <!-- IMAGE TAB ─────────────────────────────────────────────────── -->
+    <div class="p5export-view" data-view="image">
+      <div class="p5export-row">
+        <label>Format</label>
+        <select class="p5export-select" data-el="imageFormat"></select>
+      </div>
+      <div class="p5export-row" data-el="imageScaleRow">
+        <label>Scale</label>
+        <select class="p5export-select" data-el="imageScale"></select>
+      </div>
+      <div class="p5export-row">
+        <label>Name</label>
+        <input class="p5export-input" type="text" placeholder="filename" data-el="imageFilename">
+      </div>
+      <button class="p5export-btn" data-action="saveImage">Export</button>
+      <div class="p5export-status" data-el="imageStatus" hidden></div>
+    </div>
+
+    <!-- VIDEO TAB ─────────────────────────────────────────────────── -->
+    <div class="p5export-view" data-view="video" hidden>
+      <div class="p5export-row">
+        <label>Format</label>
+        <select class="p5export-select" data-el="videoFormat"></select>
+      </div>
+      <div class="p5export-row">
+        <label>Duration</label>
+        <input class="p5export-input" type="number" min="0.5" step="0.5" value="3" data-el="videoDuration">
+      </div>
+      <div class="p5export-row">
+        <label>Name</label>
+        <input class="p5export-input" type="text" placeholder="filename" data-el="videoFilename">
+      </div>
+      <div class="p5export-preview" data-el="previewWrap" hidden>
+        <canvas class="p5export-preview-canvas" data-el="previewCanvas"></canvas>
+        <div class="p5export-preview-controls">
+          <button class="p5export-play" data-action="togglePreview" title="Play / pause">
+            <svg viewBox="0 0 10 10" data-el="playIcon">${PLAY_ICON}</svg>
+          </button>
+          <input class="p5export-timeline" type="range" min="0" max="0" step="1" value="0" data-el="timeline">
+          <span class="p5export-time" data-el="timeLabel">0:00</span>
+        </div>
+      </div>
+      <button class="p5export-btn" data-action="videoPrimary" data-el="videoPrimaryBtn">Record</button>
+      <button class="p5export-btn is-ghost" data-action="resetVideo" data-el="rerecordBtn" hidden>Re-record</button>
+      <div class="p5export-status" data-el="recordedStatus" hidden></div>
+    </div>
+  </div>
+</div>`.trim();
 
 /**
- * The export panel. Two tabs:
- *
- *  - Image: pick a format, hit Save. PNG/JPG/WebP/SVG/PDF.
- *  - Video: record once into a raw-frame buffer, then export the same
- *    recording to GIF, WebM, or MP4 without re-recording.
- *
- * The video tab is a small state machine: idle → recording → recorded.
- * "Re-record" resets back to idle and frees the previous buffer.
+ * The export panel. Two tabs (Image / Video), both built from the
+ * `PANEL_HTML` template above. The video tab has three states (idle,
+ * recording, recorded) but renders into a single persistent layout —
+ * only the primary button text + visibility of preview/rerecord change.
  */
 class ExportPanel {
   constructor(p5Instance, opts = {}) {
@@ -74,146 +123,82 @@ class ExportPanel {
     this.videoState = 'idle';   // 'idle' | 'recording' | 'recorded' | 'encoding'
     this.buffer = null;
     this._statusTimer = null;
-    this.el = this._build();
+
+    // Parse the template once into a real DOM element.
+    this.el = document.createRange()
+      .createContextualFragment(PANEL_HTML)
+      .firstElementChild;
+
+    // Mirror every `data-el` node as a property on `this` so the rest of
+    // the class can read/mutate them by name (`this.imageFormat`, etc.).
+    for (const node of this.el.querySelectorAll('[data-el]')) {
+      this[node.dataset.el] = node;
+    }
+
+    // Hook up declarative event wiring.
+    for (const node of this.el.querySelectorAll('[data-action]')) {
+      node.addEventListener('click', () => {
+        const m = this[`_${node.dataset.action}`];
+        if (typeof m === 'function') m.call(this);
+      });
+    }
+    for (const node of this.el.querySelectorAll('[data-tab]')) {
+      node.addEventListener('click', () => this._switchTab(node.dataset.tab));
+    }
+
+    this._populateOptions();
+    this._wireExtras();
+
+    if (this.opts.title) this.title.textContent = this.opts.title;
+    if (this.opts.collapsed) this.el.classList.add('is-collapsed');
     (opts.parent || document.body).appendChild(this.el);
     this._wireDrag();
   }
 
-  // ─── Build ──────────────────────────────────────────────────────────────
+  // ─── Bootstrapping helpers ─────────────────────────────────────────────
 
-  _build() {
-    const title = h('span', { class: 'p5export-title' }, this.opts.title || 'Export');
-    const toggle = h('button', {
-      class: 'p5export-toggle', title: 'Collapse',
-      onclick: () => this.el.classList.toggle('is-collapsed')
-    }, '–');
+  _populateOptions() {
+    const imageFormats = isWebGL(this.p) ? [...IMAGE_FORMATS, ...WEBGL_FORMATS] : IMAGE_FORMATS;
+    this.imageFormat.innerHTML  = optionsHTML(imageFormats);
+    this.imageScale.innerHTML   = optionsHTML(SCALE_OPTIONS);
+    this.videoFormat.innerHTML  = optionsHTML(VIDEO_FORMATS);
 
-    this.header = h('div', { class: 'p5export-header' }, [title, toggle]);
-
-    this.imageTabBtn = h('button', {
-      class: 'p5export-tab is-active',
-      onclick: () => this._switchTab('image')
-    }, 'Image');
-    this.videoTabBtn = h('button', {
-      class: 'p5export-tab',
-      onclick: () => this._switchTab('video')
-    }, 'Video');
-    const tabBar = h('div', { class: 'p5export-tabs' }, [this.imageTabBtn, this.videoTabBtn]);
-
-    this.imageView = this._buildImageView();
-    this._refreshImageScaleEnabled();
-    this.videoView = this._buildVideoView();
-    this.videoView.style.display = 'none';
-
-    this.body = h('div', { class: 'p5export-body' }, [this.imageView, this.videoView]);
-
-    return h('div', {
-      class: 'p5export-panel' + (this.opts.collapsed ? ' is-collapsed' : '')
-    }, [this.header, tabBar, this.body]);
+    if (this.opts.filename) {
+      this.imageFilename.value = this.opts.filename;
+      this.videoFilename.value = this.opts.filename;
+    }
   }
 
-  _buildImageView() {
-    this.imageFormat = h('select', { class: 'p5export-select' },
-      IMAGE_FORMATS.map((f) => h('option', { value: f.value }, f.label))
-    );
+  _wireExtras() {
     this.imageFormat.addEventListener('change', () => this._refreshImageScaleEnabled());
-
-    this.imageScale = buildScaleSelect();
-    this.imageScaleRow = row('Scale', this.imageScale);
-
-    this.imageFilename = h('input', {
-      class: 'p5export-input', type: 'text', placeholder: 'filename (optional)',
-      value: this.opts.filename || ''
+    this._refreshImageScaleEnabled();
+    this.timeline.addEventListener('input', () => {
+      this._pausePreview();
+      this._previewFrame = Number(this.timeline.value);
+      this._renderPreviewFrame();
     });
-    this.imageSaveBtn = h('button', {
-      class: 'p5export-btn', onclick: () => this._saveImage()
-    }, 'Save');
-    this.imageStatus = h('div', { class: 'p5export-status' }, '');
-
-    return h('div', { class: 'p5export-view' }, [
-      row('Format', this.imageFormat),
-      this.imageScaleRow,
-      row('Name', this.imageFilename),
-      this.imageSaveBtn,
-      this.imageStatus
-    ]);
   }
 
-  /**
-   * Scale only applies to raster formats — SVG renders at any resolution
-   * by definition. We grey the dropdown out for SVG so the UI doesn't lie.
-   */
+  _toggleCollapsed() { this.el.classList.toggle('is-collapsed'); }
+
+  _switchTab(tab) {
+    this.tab = tab;
+    for (const btn of this.el.querySelectorAll('[data-tab]')) {
+      btn.classList.toggle('is-active', btn.dataset.tab === tab);
+    }
+    for (const view of this.el.querySelectorAll('[data-view]')) {
+      view.toggleAttribute('hidden', view.dataset.view !== tab);
+    }
+  }
+
+  // ─── Image tab ─────────────────────────────────────────────────────────
+
+  /** Scale only applies to raster formats; grey it out for SVG. */
   _refreshImageScaleEnabled() {
     const enabled = SCALE_APPLIES_TO_IMAGE.has(this.imageFormat.value);
     this.imageScale.disabled = !enabled;
     this.imageScaleRow.style.opacity = enabled ? '' : '0.45';
   }
-
-  _buildVideoView() {
-    // ── Idle controls (capture settings) ────────────────────────────────
-    this.videoDuration = h('input', {
-      class: 'p5export-input', type: 'number', min: '0.5', step: '0.5', value: '3'
-    });
-    this.videoFps = h('input', {
-      class: 'p5export-input', type: 'number', min: '1', max: '60', value: '30'
-    });
-    this.videoScale = buildScaleSelect();
-    this.videoFilename = h('input', {
-      class: 'p5export-input', type: 'text', placeholder: 'filename (optional)',
-      value: this.opts.filename || ''
-    });
-    this.recordBtn = h('button', {
-      class: 'p5export-btn', onclick: () => this._startRecording()
-    }, 'Record');
-
-    this.idleView = h('div', { class: 'p5export-view' }, [
-      row('Duration (s)', this.videoDuration),
-      row('FPS', this.videoFps),
-      row('Scale', this.videoScale),
-      row('Name', this.videoFilename),
-      this.recordBtn
-    ]);
-
-    // ── Recording controls ──────────────────────────────────────────────
-    this.recordingStatus = h('div', { class: 'p5export-status is-active' }, 'Recording…');
-    this.stopBtn = h('button', {
-      class: 'p5export-btn is-danger', onclick: () => this._stopRecording()
-    }, 'Stop');
-
-    this.recordingView = h('div', { class: 'p5export-view' }, [this.recordingStatus, this.stopBtn]);
-    this.recordingView.style.display = 'none';
-
-    // ── Recorded controls (multi-format export) ─────────────────────────
-    this.recordedSummary = h('div', { class: 'p5export-status' }, '');
-    this.recordedStatus  = h('div', { class: 'p5export-status' }, '');
-    this.exportGifBtn  = h('button', { class: 'p5export-btn',          onclick: () => this._export('gif')  }, 'GIF');
-    this.exportWebmBtn = h('button', { class: 'p5export-btn',          onclick: () => this._export('webm') }, 'WebM');
-    this.exportMp4Btn  = h('button', { class: 'p5export-btn',          onclick: () => this._export('mp4')  }, 'MP4');
-    this.rerecordBtn   = h('button', { class: 'p5export-btn is-secondary', onclick: () => this._resetVideo() }, 'Re-record');
-
-    this.recordedView = h('div', { class: 'p5export-view' }, [
-      this.recordedSummary,
-      row('Name', this.videoFilename),  // reused — same filename input
-      h('div', { class: 'p5export-grid-3' }, [this.exportGifBtn, this.exportWebmBtn, this.exportMp4Btn]),
-      this.rerecordBtn,
-      this.recordedStatus
-    ]);
-    this.recordedView.style.display = 'none';
-
-    return h('div', {}, [this.idleView, this.recordingView, this.recordedView]);
-  }
-
-  // ─── Tab switching ─────────────────────────────────────────────────────
-
-  _switchTab(tab) {
-    this.tab = tab;
-    this.imageTabBtn.classList.toggle('is-active', tab === 'image');
-    this.videoTabBtn.classList.toggle('is-active', tab === 'video');
-    this.imageView.style.display = tab === 'image' ? '' : 'none';
-    this.videoView.style.display = tab === 'video' ? '' : 'none';
-  }
-
-  // ─── Image tab ─────────────────────────────────────────────────────────
 
   async _saveImage() {
     const fmt = this.imageFormat.value;
@@ -221,31 +206,42 @@ class ExportPanel {
     const scale = Number(this.imageScale.value) || 1;
     const opts = SCALE_APPLIES_TO_IMAGE.has(fmt) ? { scale } : undefined;
     const tag = `${fmt.toUpperCase()}${opts && scale > 1 ? ` @ ${scale}×` : ''}`;
-    this._setImageStatus(`Saving ${tag}…`, 'active');
+    this._setStatus(this.imageStatus, `Saving ${tag}…`);
     try {
-      if (fmt === 'png')  await this.p.savePNG(name, opts);
+      if (fmt === 'png')       await this.p.savePNG(name, opts);
       else if (fmt === 'jpg')  await this.p.saveJPG(name, opts);
       else if (fmt === 'webp') await this.p.saveWebP(name, opts);
       else if (fmt === 'svg')  this.p.saveSVG(name);
       else if (fmt === 'pdf')  await this.p.savePDF(name, opts);
-      this._setImageStatus(`Saved ${tag}.`, 'success', 2000);
+      else if (fmt === 'stl' || fmt === 'obj') {
+        this._setStatus(this.imageStatus,
+          `${fmt.toUpperCase()} needs a p5.Geometry — call saveSTL(myGeometry) from your sketch.`,
+          'error');
+        return;
+      }
+      this._setStatus(this.imageStatus, `Saved ${tag}.`, '', 2000);
     } catch (err) {
       console.error(err);
-      this._setImageStatus(`Error: ${err.message}`, 'error');
+      this._setStatus(this.imageStatus, `Error: ${err.message}`, 'error');
     }
   }
 
   // ─── Video tab ─────────────────────────────────────────────────────────
 
+  /** Cycle: idle → recording → recorded → encoding → recorded. */
+  _videoPrimary() {
+    if (this.videoState === 'idle')      return this._startRecording();
+    if (this.videoState === 'recording') return this._stopRecording();
+    if (this.videoState === 'recorded')  return this._export(this.videoFormat.value);
+  }
+
   _startRecording() {
     const duration = Number(this.videoDuration.value) || undefined;
-    const fps = Number(this.videoFps.value) || 30;
-    const scale = Number(this.videoScale.value) || 1;
     try {
-      this.buffer = this.p.createVideoBuffer({ duration, fps, scale });
+      this.buffer = this.p.createVideoBuffer({ duration, fps: 30, scale: 1 });
     } catch (err) {
       console.error(err);
-      this._setVideoStatus(`Error: ${err.message}`, 'error');
+      this._setStatus(this.recordedStatus, `Error: ${err.message}`, 'error');
       return;
     }
     this.videoState = 'recording';
@@ -255,8 +251,8 @@ class ExportPanel {
     this._statusTimer = setInterval(() => {
       const elapsed = (performance.now() - start) / 1000;
       const tail = duration ? ` / ${duration.toFixed(1)}s` : '';
-      this.recordingStatus.textContent =
-        `Recording ${elapsed.toFixed(1)}s${tail} — ${this.buffer.framesRecorded} frames`;
+      this._setStatus(this.recordedStatus,
+        `Recording ${elapsed.toFixed(1)}s${tail} · ${this.buffer.framesRecorded} frames`);
       if (!this.buffer.recording) this._finishRecording();
     }, 100);
   }
@@ -271,10 +267,8 @@ class ExportPanel {
     this._statusTimer = null;
     if (!this.buffer) return;
     this.videoState = 'recorded';
-    this.recordedSummary.textContent =
-      `${this.buffer.framesRecorded} frames · ${this.buffer.capturedSeconds.toFixed(2)}s @ ${this.buffer.fps}fps`;
-    this.recordedSummary.classList.add('is-success');
-    this._setVideoStatus('Pick a format to export. Same buffer — no re-recording needed.', 'active');
+    this._setStatus(this.recordedStatus, '');
+    this._initPreview();
     this._updateVideoState();
   }
 
@@ -284,18 +278,17 @@ class ExportPanel {
     const wasState = this.videoState;
     this.videoState = 'encoding';
     this._updateVideoState();
-    this._setVideoStatus(`Encoding ${format.toUpperCase()}…`, 'active');
+    this._setStatus(this.recordedStatus, `Encoding ${format.toUpperCase()}…`);
     try {
       await this.p.exportVideoBuffer(this.buffer, {
         format, filename: name,
-        onProgress: (p) => this._setVideoStatus(
-          `Encoding ${format.toUpperCase()}… ${Math.round(p * 100)}%`, 'active'
-        )
+        onProgress: (p) => this._setStatus(this.recordedStatus,
+          `Encoding ${format.toUpperCase()}… ${Math.round(p * 100)}%`)
       });
-      this._setVideoStatus(`Saved ${format.toUpperCase()}.`, 'success');
+      this._setStatus(this.recordedStatus, `Saved ${format.toUpperCase()}.`, '', 2000);
     } catch (err) {
       console.error(err);
-      this._setVideoStatus(`Error: ${err.message}`, 'error');
+      this._setStatus(this.recordedStatus, `Error: ${err.message}`, 'error');
     } finally {
       this.videoState = wasState;
       this._updateVideoState();
@@ -303,46 +296,134 @@ class ExportPanel {
   }
 
   _resetVideo() {
+    this._pausePreview();
     if (this.buffer) this.buffer.clear();
     this.buffer = null;
-    this.recordedSummary.textContent = '';
-    this.recordedSummary.classList.remove('is-success');
-    this._setVideoStatus('', '');
+    this._setStatus(this.recordedStatus, '');
     this.videoState = 'idle';
     this._updateVideoState();
   }
 
+  /** Drive every video-tab visual difference from one place. */
   _updateVideoState() {
     const s = this.videoState;
-    this.idleView.style.display      = s === 'idle' ? '' : 'none';
-    this.recordingView.style.display = s === 'recording' ? '' : 'none';
-    this.recordedView.style.display  = (s === 'recorded' || s === 'encoding') ? '' : 'none';
+    const hasRecording = s === 'recorded' || s === 'encoding';
+    const formLocked = s === 'recording';
+
+    this.videoFormat.disabled   = formLocked;
+    this.videoDuration.disabled = formLocked;
+    this.videoFilename.disabled = formLocked;
+
+    this.previewWrap.toggleAttribute('hidden', !hasRecording);
+    this.rerecordBtn.toggleAttribute('hidden', !hasRecording);
+
+    this.videoPrimaryBtn.className = 'p5export-btn' + (s === 'recording' ? ' is-danger' : '');
+    this.videoPrimaryBtn.textContent =
+      s === 'recording' ? 'Stop' :
+      hasRecording      ? 'Export' :
+                          'Record';
 
     const encoding = s === 'encoding';
-    this.exportGifBtn.disabled  = encoding;
-    this.exportWebmBtn.disabled = encoding;
-    this.exportMp4Btn.disabled  = encoding;
-    this.rerecordBtn.disabled   = encoding;
+    this.videoPrimaryBtn.disabled = encoding;
+    this.rerecordBtn.disabled     = encoding;
   }
 
-  // ─── Status helpers ────────────────────────────────────────────────────
+  // ─── Preview player ────────────────────────────────────────────────────
 
-  _setImageStatus(msg, kind = '', clearAfter = 0) {
-    this._setStatusElement(this.imageStatus, msg, kind, clearAfter);
+  _initPreview() {
+    if (!this.buffer || !this.buffer.frames.length) return;
+    const PREVIEW_MAX = 320;
+    const srcW = this.buffer.width;
+    const srcH = this.buffer.height;
+    const scale = Math.min(1, PREVIEW_MAX / Math.max(srcW, srcH));
+    this.previewCanvas.width  = Math.max(1, Math.round(srcW * scale));
+    this.previewCanvas.height = Math.max(1, Math.round(srcH * scale));
+    this._previewCtx = this.previewCanvas.getContext('2d');
+    this._previewSrc = document.createElement('canvas');
+    this._previewSrc.width = srcW;
+    this._previewSrc.height = srcH;
+    this._previewSrcCtx = this._previewSrc.getContext('2d');
+    this._previewImageData = this._previewSrcCtx.createImageData(srcW, srcH);
+    this._previewFrame = 0;
+    this._previewPlaying = false;
+    this._previewRaf = null;
+    this.timeline.min = '0';
+    this.timeline.max = String(this.buffer.frames.length - 1);
+    this.timeline.value = '0';
+    this.playIcon.innerHTML = PLAY_ICON;
+    this._renderPreviewFrame();
   }
-  _setVideoStatus(msg, kind = '', clearAfter = 0) {
-    this._setStatusElement(this.recordedStatus, msg, kind, clearAfter);
+
+  _renderPreviewFrame() {
+    if (!this.buffer || !this._previewCtx) return;
+    const idx = Math.max(0, Math.min(this.buffer.frames.length - 1, this._previewFrame));
+    const frame = this.buffer.frames[idx];
+    if (!frame) return;
+    this._previewImageData.data.set(frame);
+    this._previewSrcCtx.putImageData(this._previewImageData, 0, 0);
+    this._previewCtx.clearRect(0, 0, this.previewCanvas.width, this.previewCanvas.height);
+    this._previewCtx.drawImage(
+      this._previewSrc,
+      0, 0, this._previewSrc.width, this._previewSrc.height,
+      0, 0, this.previewCanvas.width, this.previewCanvas.height
+    );
+    this.timeline.value = String(idx);
+    const fps = this.buffer.fps || 30;
+    // Decimal seconds — the M:SS format always rounded down by ~1 frame,
+    // so a 3-second recording showed "0:02" at the slider's max. `0.0s`
+    // → `3.0s` matches what the user actually recorded.
+    this.timeLabel.textContent = `${(idx / fps).toFixed(1)}s`;
   }
-  _setStatusElement(el, msg, kind, clearAfter) {
-    el.textContent = msg;
-    el.classList.remove('is-active', 'is-error', 'is-success');
-    if (kind) el.classList.add(`is-${kind}`);
-    if (clearAfter) {
+
+  _togglePreview() {
+    if (!this.buffer) return;
+    if (this._previewPlaying) this._pausePreview();
+    else this._playPreview();
+  }
+
+  _playPreview() {
+    if (!this.buffer || !this.buffer.frames.length) return;
+    this._previewPlaying = true;
+    this.playIcon.innerHTML = PAUSE_ICON;
+    const fps = this.buffer.fps || 30;
+    const frameMs = 1000 / fps;
+    let last = performance.now();
+    const tick = (now) => {
+      if (!this._previewPlaying) return;
+      const elapsed = now - last;
+      if (elapsed >= frameMs) {
+        last = now - (elapsed % frameMs);
+        this._previewFrame++;
+        if (this._previewFrame >= this.buffer.frames.length) this._previewFrame = 0;
+        this._renderPreviewFrame();
+      }
+      this._previewRaf = requestAnimationFrame(tick);
+    };
+    this._previewRaf = requestAnimationFrame(tick);
+  }
+
+  _pausePreview() {
+    if (!this._previewPlaying) return;
+    this._previewPlaying = false;
+    if (this._previewRaf) cancelAnimationFrame(this._previewRaf);
+    this._previewRaf = null;
+    this.playIcon.innerHTML = PLAY_ICON;
+  }
+
+  // ─── Status helper ─────────────────────────────────────────────────────
+
+  /**
+   * Update a status element. Empty message → element hidden (so it
+   * doesn't reserve vertical space). `kind === 'error'` paints it red;
+   * any other value clears existing modifier classes.
+   */
+  _setStatus(el, msg, kind = '', clearAfter = 0) {
+    el.textContent = msg || '';
+    el.toggleAttribute('hidden', !msg);
+    el.classList.toggle('is-error', kind === 'error');
+    if (clearAfter && msg) {
       setTimeout(() => {
-        if (el.textContent === msg) {
-          el.textContent = '';
-          el.classList.remove('is-active', 'is-error', 'is-success');
-        }
+        if (el.textContent === msg) this._setStatus(el, '');
       }, clearAfter);
     }
   }
@@ -351,7 +432,13 @@ class ExportPanel {
 
   _wireDrag() {
     let startX = 0, startY = 0, origX = 0, origY = 0, dragging = false;
-    const onDown = (e) => {
+    const onMove = (e) => {
+      if (!dragging) return;
+      this.el.style.left = (origX + e.clientX - startX) + 'px';
+      this.el.style.top  = (origY + e.clientY - startY) + 'px';
+    };
+    const onUp = () => { dragging = false; document.removeEventListener('mousemove', onMove); };
+    this.header.addEventListener('mousedown', (e) => {
       if (e.target.closest('.p5export-toggle')) return;
       dragging = true;
       startX = e.clientX; startY = e.clientY;
@@ -362,21 +449,19 @@ class ExportPanel {
       this.el.style.right = 'auto';
       document.addEventListener('mousemove', onMove);
       document.addEventListener('mouseup', onUp, { once: true });
-    };
-    const onMove = (e) => {
-      if (!dragging) return;
-      this.el.style.left = (origX + e.clientX - startX) + 'px';
-      this.el.style.top  = (origY + e.clientY - startY) + 'px';
-    };
-    const onUp = () => { dragging = false; document.removeEventListener('mousemove', onMove); };
-    this.header.addEventListener('mousedown', onDown);
+    });
   }
 
   destroy() {
     clearInterval(this._statusTimer);
+    this._pausePreview();
     if (this.buffer) this.buffer.clear();
     this.el.remove();
   }
+}
+
+function optionsHTML(items) {
+  return items.map((o) => `<option value="${o.value}">${o.label}</option>`).join('');
 }
 
 export function attachGUI(p5, fn, lifecycles) {
@@ -405,10 +490,7 @@ export function attachGUI(p5, fn, lifecycles) {
 
   // Auto-mount after setup() runs. Opt out with
   //   `window.p5ExportConfig = { autoGUI: false }`
-  // BEFORE the addon script loads. We previously used `window.p5Export` for
-  // this, but the UMD bundle's global name is also `p5Export` — loading the
-  // bundle replaced the user's config object. The standalone config object
-  // dodges that collision entirely.
+  // BEFORE the addon script loads.
   if (lifecycles && typeof lifecycles === 'object') {
     const prev = lifecycles.postsetup;
     lifecycles.postsetup = function () {

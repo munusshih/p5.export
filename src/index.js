@@ -1,14 +1,19 @@
 /**
- * p5.export — a p5.js 2.0 addon for one-line exports to PNG, JPG, WebP, GIF,
+ * p5.export — a p5.js add-on for one-line exports to PNG, JPG, WebP, GIF,
  * MP4, WebM, SVG, and PDF, plus an optional floating GUI.
  *
+ * p5.export does NOT ship its own p5. The page must load p5 (1.x or 2.x)
+ * before this script — we auto-register against whatever `window.p5` is
+ * present (using `registerAddon` on p5 2.0, `registerMethod` on p5 1.x).
+ *
  * Usage (browser, drop-in):
- *   <script src="p5.js"></script>
+ *   <script src="https://cdn.jsdelivr.net/npm/p5@2/lib/p5.js"></script>
  *   <script src="p5.export.min.js"></script>
  *
  * Usage (ES modules):
- *   import 'p5.export';
- *   // or, to register manually:
+ *   import 'p5';            // or whatever brings p5 onto window
+ *   import 'p5.export';     // auto-registers on window.p5
+ *   // or, to register manually against a specific p5 constructor:
  *   import { register } from 'p5.export';
  *   register(p5);
  */
@@ -18,6 +23,7 @@ import { attachSVGExport } from './exporters/svg.js';
 import { attachPDFExport } from './exporters/pdf.js';
 import { attachGIFRecorder } from './exporters/gif.js';
 import { attachVideoRecorder } from './exporters/video.js';
+import { attachGeometryExports } from './exporters/geometry.js';
 import { attachGUI } from './gui.js';
 import { downloadBlob } from './utils/download.js';
 
@@ -35,12 +41,38 @@ export function p5ExportAddon(p5, fn, lifecycles) {
   attachPDFExport(p5, fn);
   attachGIFRecorder(p5, fn, lifecycles);
   attachVideoRecorder(p5, fn, lifecycles);
+  attachGeometryExports(p5, fn);
   attachGUI(p5, fn, lifecycles);
+
+  // p5 2.0 stopped attaching `random` / `randomSeed` / `noise` / `noiseSeed`
+  // to `p5.Graphics.prototype` (they're only on `p5.prototype` now), but
+  // many in-the-wild sketches still call `pg.random(width)` /
+  // `pg.randomSeed(seed)` from p5 1.x. Bridge those by delegating to the
+  // global p5 instance — calling pg.random uses the GLOBAL seed, which is
+  // good enough for most sketches and avoids "X is not a function" errors
+  // that would otherwise mask everything else.
+  patchGraphicsRandom(p5);
 
   // Surface a tiny utility users sometimes want.
   fn.downloadBlob = function (blob, filename) {
     return downloadBlob(blob, filename);
   };
+}
+
+function patchGraphicsRandom(p5) {
+  const G = p5 && p5.Graphics;
+  if (!G || !G.prototype) return;
+  if (G.prototype.__p5ExportGraphicsRandomPatched) return;
+  const proto = p5.prototype;
+  for (const name of ['random', 'randomSeed', 'noise', 'noiseSeed', 'randomGaussian']) {
+    if (typeof G.prototype[name] === 'function') continue;
+    if (typeof proto[name] !== 'function') continue;
+    G.prototype[name] = function (...args) {
+      const inst = (typeof window !== 'undefined' && window.p5 && window.p5.instance) || this;
+      return proto[name].apply(inst, args);
+    };
+  }
+  G.prototype.__p5ExportGraphicsRandomPatched = true;
 }
 
 /**

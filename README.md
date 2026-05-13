@@ -1,152 +1,156 @@
 # p5.export
 
-A [p5.js 2.0](https://p5js.org) addon for one-line exports — **PNG, JPG, WebP, SVG, PDF, GIF, WebM, MP4** — with an auto-mounted floating GUI. Drop one `<script>` tag in your HTML and write a normal p5 sketch; the panel appears on its own and every sketch gets new export functions on the prototype.
+A [p5.js](https://p5js.org) add-on for one-line exports — **PNG, JPG, WebP, animated WebP, GIF, MP4, WebM, SVG, PDF, STL, OBJ** — with an optional floating GUI panel.
 
-## The full demo, in two scripts
-
-```html
-<!doctype html>
-<script src="https://cdn.jsdelivr.net/npm/p5.export/dist/p5.export.full.min.js"></script>
-<script src="sketch.js"></script>
-```
-
-```js
-// sketch.js — totally standard p5
-function setup() {
-  createCanvas(800, 500);
-}
-
-function draw() {
-  background(20);
-  circle(mouseX, mouseY, 50);
-}
-```
-
-That's it. The bundled script includes p5.js itself and auto-mounts the export GUI after your `setup()` runs. No `createExportGUI()`, no `keyPressed()`, no CSS sidecar.
+Works with **p5.js 1.x and 2.x**. p5 is brought by you (CDN or bundler); this package only ships the add-on.
 
 ## Install
 
-**Drop-in, p5 included** — one script, includes p5.js 2.x:
+### Drop-in `<script>`
 
 ```html
-<script src="https://cdn.jsdelivr.net/npm/p5.export/dist/p5.export.full.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/p5@2/lib/p5.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/p5.export"></script>
+<script src="sketch.js"></script>
 ```
 
-**Slim drop-in, bring your own p5:**
-
-```html
-<script src="https://cdn.jsdelivr.net/npm/p5@2.0.0/lib/p5.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/p5.export/dist/p5.export.min.js"></script>
-```
-
-**Via npm + a bundler:**
+### npm + bundler
 
 ```bash
 npm install p5.export
 ```
 
 ```js
-import 'p5';          // your usual import
+import 'p5';          // however you bring p5 onto the page
 import 'p5.export';   // auto-registers against the global p5
 ```
 
-## Disabling the auto-GUI
-
-If you want to mount the panel yourself (or skip it entirely), set a global flag *before* the addon script loads:
-
-```html
-<script>window.p5Export = { autoGUI: false };</script>
-<script src="…p5.export.full.min.js"></script>
-```
-
-Then call `createExportGUI({ title, filename, parent, collapsed })` manually whenever you want it, or use the export functions (`savePNG()`, `recordGIF()`, etc.) directly.
+That's it. The GUI auto-mounts after `setup()` runs. Disable it with `window.p5ExportConfig = { autoGUI: false }` declared before this script loads, or remove it later with `removeExportGUI()`.
 
 ## API
 
-All methods are added to the p5 prototype, so in **global mode** they're available as bare functions, and in **instance mode** as methods on `p`.
+Every export attaches to the p5 prototype, so the calls work like any other p5 function — global mode or instance mode.
 
-### Single-shot exports
-
-| Function | What it does |
-| --- | --- |
-| `savePNG(filename?)` | Download canvas as PNG |
-| `saveJPG(filename?, quality=0.92)` | Download canvas as JPEG |
-| `saveWebP(filename?, quality=0.92)` | Download canvas as WebP |
-| `saveSVG(filename?)` | True vector SVG of the current frame (P2D sketches). No mode-switching required. |
-| `getSVG()` | Same as `saveSVG` but returns the serialized markup as a string instead of downloading |
-| `savePDF(filename?, opts?)` | Single-page PDF via jsPDF |
-| `saveImage(format, filename?, quality?)` | Generic image save |
-
-### Recording
-
-| Function | What it does |
-| --- | --- |
-| `recordGIF({ fps, duration, maxColors, filename, onProgress })` | Start a GIF recording. Returns a recorder; auto-stops when `duration` is reached. |
-| `stopGIF()` | Stop the active GIF recording and download. |
-| `recordVideo({ format, fps, bitsPerSecond, duration, filename })` | Start MediaRecorder-based capture. `format` is `'webm'` or `'mp4'`. |
-| `recordWebM(opts?)` / `recordMP4(opts?)` | Shorthands. |
-| `stopVideo()` | Stop the active recording and download. |
-
-### GUI
-
-A draggable panel with format dropdown, filename, duration / fps inputs, and Save / Record / Stop buttons. It auto-mounts in `postsetup`; the optional API is for customization:
+### Images
 
 ```js
-createExportGUI({
-  title: 'Export',
-  filename: 'mySketch',
-  collapsed: false,
-  parent: document.body
-});  // idempotent — returns the existing panel if one is already mounted
+savePNG('artwork')            // 'artwork.png'
+saveJPG('artwork', { quality: 0.9 })
+saveWebP('artwork')
+saveImage('png', 'artwork', { scale: 2 })   // any of png/jpg/webp/jpeg
 
-removeExportGUI();  // tear it down
+// `scale` re-renders at 1×–4× pixelDensity. Trails / fade overlays are
+// preserved by replaying the recorded draw history (no `redraw()` reset).
+savePNG('big', { scale: 4 })
 ```
 
-See `examples/` for the full demo.
+### Vector
 
-## SVG (true vector, no mode switch)
+```js
+saveSVG('artwork')
+saveSVG('artwork', { forceVector: true })    // skip raster-fallback threshold
+saveSVG('artwork', { raster: true })         // embed canvas PNG inside an SVG
+saveSVG('artwork', { silent: true })         // skip the fallback confirm dialog
 
-Write a totally normal p5 sketch — no `SVG` constant, no `createCanvas(w, h, SVG)`, no separate library to install. When you call `saveSVG()`, the addon swaps p5's drawing context for [canvas2svg](https://github.com/gliffy/canvas2svg), replays `draw()` once into it, serializes the result, and downloads a real vector file.
+savePDF('artwork')
+savePDF('artwork', { scale: 2 })
+```
+
+`saveSVG()` records every Canvas2D draw call as the sketch runs and replays them onto an SVG context. Trails, fade rects, blend modes, gradients (linear / radial — emitted as native SVG gradients), and `drawingContext.setLineDash` all survive. WebGL renderers can only be embedded as a single raster `<image>`; the function prompts before doing so unless `{ silent: true }` or `{ raster: true }` is passed.
+
+For dense sketches whose vector replay would balloon past 2 million ops, the export falls back to raster-in-SVG and asks the user to confirm. To force vector regardless of size, pass `{ forceVector: true }`.
+
+#### Hybrid SVG
+
+Mark expensive sections of your draw so they get rasterised inside the otherwise-vector SVG:
 
 ```js
 function setup() {
-  createCanvas(800, 600);
-}
-
-function draw() {
-  background(20);
-  noFill(); stroke(255); strokeWeight(2);
-  circle(mouseX, mouseY, 50);
-}
-
-function keyPressed() {
-  if (key === 'S') saveSVG('art');           // real vector .svg
-  if (key === 'G') console.log(getSVG());    // serialized markup string
+  createCanvas(800, 800);
+  // …vector shapes…
+  beginRasterRegion();
+  for (let i = 0; i < 8000; i++) {
+    fill(random(255), random(255), random(255), 80);
+    rect(random(width), random(height), 2, 2);
+  }
+  endRasterRegion();
+  // …more vector shapes on top…
 }
 ```
 
-**Caveats:**
-- P2D sketches only. WebGL sketches throw a clear error from `saveSVG`.
-- The snapshot re-runs `draw()` once into the SVG context, so sketches that build up state across many frames without clearing the background snapshot only the current frame's output.
-- Pixel-level reads (`get()`, `pixels[]`) won't render into the SVG.
+### Video (record once, export to multiple formats)
 
-## Notes on formats
+```js
+const buffer = createVideoBuffer({ duration: 3, fps: 30 });   // starts immediately
 
-- **MP4** support depends on the browser's MediaRecorder: Safari supports it natively; Chromium-based browsers may fall back to WebM (a warning is logged).
-- **GIF** encoding happens on the main thread via [gifenc](https://github.com/mattdesl/gifenc). Long recordings at high fps will allocate a lot of memory — drop `maxColors` or `fps` if needed.
-- **PDF** is powered by jspdf (optional peer dep — installed only when you need it; loaded from `window.jspdf` on the drop-in path).
-- **SVG** uses canvas2svg under the hood. P2D sketches only.
+// later, after the buffer auto-stops or you call `stopVideoBuffer()`:
+await exportVideoBuffer(buffer, { format: 'mp4',  filename: 'clip' });
+await exportVideoBuffer(buffer, { format: 'webm', filename: 'clip' });
+await exportVideoBuffer(buffer, { format: 'webp', filename: 'clip' });  // animated WebP
+await exportVideoBuffer(buffer, { format: 'gif',  filename: 'clip' });
+```
+
+Frames are captured in real RGBA at the canvas's native resolution. `exportVideoBuffer()` is re-callable on the same buffer — no re-recording — so users can pick the format they want from the GUI without losing the take.
+
+You can also do a one-shot `recordVideo({ format: 'mp4', duration: 3, filename: 'clip' })` if you don't need the multi-format buffer.
+
+### 3D (WEBGL only)
+
+```js
+const myModel = buildGeometry(() => sphere(50));
+saveSTL(myModel, 'sphere.stl');
+saveSTL(myModel, 'sphere.stl', { binary: true });
+
+// Or pass a callback that p5 will run inside buildGeometry for you:
+saveSTL(() => { sphere(50); cone(20, 40); }, 'scene.stl');
+saveOBJ(() => { sphere(50); }, 'scene.obj');
+```
+
+These delegate to p5.js 2.x's native `p5.Geometry.saveStl` / `saveObj`, so the encoded files match what p5 itself produces.
+
+### GUI
+
+The panel auto-mounts post-setup. You can also drive it manually:
+
+```js
+createExportGUI({ title: 'my sketch', filename: 'artwork', collapsed: false });
+removeExportGUI();
+```
+
+Drag from the header to move it. The two tabs (Image / Video) share the same compact form. The Video tab shows a low-res preview with a scrubbable timeline before you commit to encoding.
+
+## Browser support
+
+| Feature | Chrome | Firefox | Safari |
+|---|---|---|---|
+| PNG / JPG / WebP image | ✓ | ✓ | ✓ (WebP 16+) |
+| SVG (vector replay) | ✓ | ✓ | ✓ |
+| PDF | ✓ | ✓ | ✓ |
+| GIF | ✓ | ✓ | ✓ |
+| Animated WebP | ✓ | ✓ | ✓ (16+) |
+| MP4 (WebCodecs / MediaRecorder) | ✓ | partial | partial |
+| WebM (WebCodecs / MediaRecorder) | ✓ | ✓ | partial |
+| STL / OBJ (p5 2.x WEBGL) | ✓ | ✓ | ✓ |
+
+MP4 falls back to WebM automatically if the browser's `MediaRecorder` can't encode H.264.
+
+## Notes
+
+- **p5 1.x**: image, GIF, WebM/MP4, PDF, SVG, and the GUI all work. The SVG path uses a getter-based rebind on the prototype globals so `p5.pattern` and similar 1.x add-ons keep working through the recorder.
+- **STL/OBJ** require a `p5.Geometry`, which only exists in p5 2.x's WEBGL renderer.
+- The GUI's status row uses the `hidden` attribute, so empty messages take no vertical space.
+- The vector SVG recorder caps at 60 frames of draw history by default. Override with `setSVGRecordingFrames(n)` (use `Infinity` to keep everything; expect memory growth on long-running sketches).
 
 ## Develop
 
 ```bash
 npm install
-npm run build    # produces dist/p5.export.js (ESM, slim)
-                 #          dist/p5.export.min.js (UMD, slim, CSS inlined)
-                 #          dist/p5.export.full.min.js (UMD + p5 bundled, drop-in)
-npm run dev      # serves examples/index.html — run `npm run build` first
+npm run build           # writes dist/p5.export.js + dist/p5.export.min.js
+npm run dev             # vite dev server at /examples/index.html
+npm run test:sketches   # headless harness over examples/ — exports each format
+npm run test:webp       # sanity test for the animated WebP encoder
 ```
 
 ## License
 
-MIT
+[MIT](./LICENSE)

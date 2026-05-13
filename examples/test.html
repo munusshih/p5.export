@@ -85,7 +85,9 @@
        latter is the UMD bundle's global name and would be clobbered when the
        bundle script executes. -->
   <script>window.p5ExportConfig = { autoGUI: false };</script>
-  <script defer src="../dist/p5.export.full.min.js"></script>
+  <!-- p5.export is an add-on; load p5 first, then the addon, then the sketch. -->
+  <script defer src="https://cdn.jsdelivr.net/npm/p5@2/lib/p5.js"></script>
+  <script defer src="../dist/p5.export.min.js"></script>
 
   <!-- The test runner sets up its own sketch, then runs every API. -->
   <script defer src="./test.js"></script>

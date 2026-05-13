@@ -2,6 +2,7 @@ import { downloadBlob, defaultFilename, ensureExt } from '../utils/download.js';
 import { getCanvas } from '../utils/canvas.js';
 import { VideoBuffer } from '../recording/buffer.js';
 import { encodeGIF, encodeVideo } from '../recording/encoders.js';
+import { encodeAnimatedWebP } from '../recording/webp.js';
 
 const CANDIDATES = {
   webm: ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'],
@@ -220,6 +221,9 @@ export function attachVideoRecorder(p5, fn, lifecycles) {
     if (format === 'gif') {
       blob = await encodeGIF(buffer, opts);
       ext = 'gif';
+    } else if (format === 'webp') {
+      blob = await encodeAnimatedWebP(buffer, opts);
+      ext = 'webp';
     } else if (format === 'webm' || format === 'mp4') {
       blob = await encodeVideo(buffer, { ...opts, format });
       ext = blob.__ext || (format === 'mp4' ? 'mp4' : 'webm');

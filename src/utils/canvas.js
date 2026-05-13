@@ -23,3 +23,16 @@ function getGlobalCanvas() {
   // Last resort
   return document.querySelector('canvas');
 }
+
+/** True iff the active renderer is WebGL (so 2D-only exports should bail). */
+export function isWebGL(p) {
+  if (!p) return false;
+  const r = p._renderer;
+  if (!r) return false;
+  // p5 2.0 stores a `drawingContext` getter that returns the WebGL ctx.
+  const ctx = r.drawingContext;
+  if (ctx && typeof ctx.fillRect !== 'function') return true;
+  // p5 1.x also has `GL` on the renderer for WebGL.
+  if (r.GL) return true;
+  return false;
+}

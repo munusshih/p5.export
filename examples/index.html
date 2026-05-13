@@ -25,12 +25,10 @@
     }
   </style>
 
-  <!-- One script: p5 + the addon, bundled together. `defer` keeps it
-       parsing while the document loads, then runs it once the DOM is ready
-       — before any inline body scripts. -->
-  <script defer src="../dist/p5.export.full.min.js"></script>
-
-  <!-- Your sketch. Standard p5 global-mode syntax. -->
+  <!-- p5.export is an add-on: load p5 first (any version, 1.x or 2.x),
+       then our addon, then the sketch. Order matters. -->
+  <script defer src="https://cdn.jsdelivr.net/npm/p5@2/lib/p5.js"></script>
+  <script defer src="../dist/p5.export.min.js"></script>
   <script defer src="./sketch.js"></script>
 </head>
 

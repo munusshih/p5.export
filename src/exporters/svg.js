@@ -172,6 +172,14 @@ const PRESERVED_STYLE_PROPS = new Set([
   'shadowColor', 'shadowBlur', 'shadowOffsetX', 'shadowOffsetY'
 ]);
 
+// Monotonic ID for SVG gradient/pattern definitions, shared across the
+// session. The actual gradient OBJECTS are mutable (addColorStop), so we
+// keep the parameters/stops in a side table rather than serializing them
+// into the op log; ops just reference the gradient by id.
+let gradientIdCounter = 0;
+const GRADIENT_BY_ID = new Map(); // id → { kind, args, stops, id }
+function nextGradientId() { return `p5ExportGrad_${++gradientIdCounter}`; }
+
 function makeRecorder(realCtx) {
   const ops = [];
   // frameStarts[i] is the index in `ops` where frame i begins.
@@ -226,19 +234,57 @@ function makeRecorder(realCtx) {
       }
     }
   };
+  // Gradient/pattern factories return a CanvasGradient (mutable, addColorStop
+  // is called later). We wrap them so we can record the stops as they're
+  // added — otherwise the SVG replay has no way to recreate the gradient
+  // (the live ctx's gradient object isn't transferable to canvas2svg).
+  const GRADIENT_FACTORIES = new Set(['createLinearGradient', 'createRadialGradient', 'createConicGradient']);
+
+  const wrapGradient = (grad, kind, args) => {
+    if (!grad) return grad;
+    const id = nextGradientId();
+    const meta = { id, kind, args: Array.from(args), stops: [] };
+    GRADIENT_BY_ID.set(id, meta);
+    try { grad.__p5ExportGradId = id; } catch (_) { /* sealed object — fine */ }
+    return new Proxy(grad, {
+      get(t, p) {
+        if (p === 'addColorStop' && typeof t[p] === 'function') {
+          return function (offset, color) {
+            meta.stops.push({ offset, color });
+            return t[p].call(t, offset, color);
+          };
+        }
+        const v = t[p];
+        return typeof v === 'function' ? v.bind(t) : v;
+      }
+    });
+  };
+
   rec.proxy = new Proxy(realCtx, {
     get(target, prop) {
       const v = target[prop];
       if (typeof v === 'function') {
         return function (...args) {
           ops.push([0, prop, args]);
-          return v.apply(target, args);
+          const result = v.apply(target, args);
+          if (GRADIENT_FACTORIES.has(prop)) {
+            return wrapGradient(result, prop, args);
+          }
+          return result;
         };
       }
       return v;
     },
     set(target, prop, value) {
-      ops.push([1, prop, value]);
+      // For gradient/pattern values, store the gradient id (not the live
+      // object) in the op log so the SVG replay can resolve it to an SVG
+      // <linearGradient>/<radialGradient> in defs.
+      if ((prop === 'fillStyle' || prop === 'strokeStyle') && value && typeof value === 'object') {
+        const id = value.__p5ExportGradId;
+        ops.push([1, prop, id ? { __p5ExportGradId: id } : value]);
+      } else {
+        ops.push([1, prop, value]);
+      }
       target[prop] = value;
       return true;
     }
@@ -363,6 +409,60 @@ function replayToSVG(p) {
   c2s.setTransform(1, 0, 0, 1, 0, 0);
   if (!rec) return c2s.getSerializedSvg();
 
+  // canvas2svg can't accept a NATIVE CanvasGradient / CanvasPattern as
+  // fillStyle (it has its own internal classes for those). For gradients
+  // built via `drawingContext.createLinearGradient(…)` etc., the recorder
+  // captures the gradient PARAMETERS + addColorStop history in
+  // GRADIENT_BY_ID; we materialize them as real SVG `<linearGradient>` /
+  // `<radialGradient>` elements in <defs> and reference them via
+  // `fill="url(#id)"`. Sketches that use a conic gradient — no SVG
+  // equivalent until SVG2 — fall back to the most recent string color.
+  let lastStringFill = '#000000';
+  let lastStringStroke = '#000000';
+  const emittedGradientIds = new Set();
+
+  const xmlnsSVG = 'http://www.w3.org/2000/svg';
+
+  const emitSvgGradient = (meta) => {
+    if (!meta || emittedGradientIds.has(meta.id)) return true;
+    const defs = c2s.__defs;
+    const doc = c2s.__document;
+    let el;
+    if (meta.kind === 'createLinearGradient') {
+      const [x0, y0, x1, y1] = meta.args;
+      el = doc.createElementNS(xmlnsSVG, 'linearGradient');
+      el.setAttribute('gradientUnits', 'userSpaceOnUse');
+      el.setAttribute('x1', String(x0));
+      el.setAttribute('y1', String(y0));
+      el.setAttribute('x2', String(x1));
+      el.setAttribute('y2', String(y1));
+    } else if (meta.kind === 'createRadialGradient') {
+      const [x0, y0, r0, x1, y1, r1] = meta.args;
+      el = doc.createElementNS(xmlnsSVG, 'radialGradient');
+      el.setAttribute('gradientUnits', 'userSpaceOnUse');
+      el.setAttribute('fx', String(x0));
+      el.setAttribute('fy', String(y0));
+      el.setAttribute('fr', String(r0));
+      el.setAttribute('cx', String(x1));
+      el.setAttribute('cy', String(y1));
+      el.setAttribute('r',  String(r1));
+    } else {
+      // Conic gradient — no native SVG element yet. Caller falls back to
+      // the last string color.
+      return false;
+    }
+    el.setAttribute('id', meta.id);
+    for (const s of meta.stops) {
+      const stop = doc.createElementNS(xmlnsSVG, 'stop');
+      stop.setAttribute('offset', String(s.offset));
+      stop.setAttribute('stop-color', String(s.color));
+      el.appendChild(stop);
+    }
+    defs.appendChild(el);
+    emittedGradientIds.add(meta.id);
+    return true;
+  };
+
   // p5's resetMatrix records `setTransform(1,0,0,1,0,0)` followed by
   // `scale(pd, pd)` every frame. If we replay both verbatim onto a C2S
   // sized to LOGICAL dimensions, the `scale(pd, pd)` pushes everything off
@@ -420,10 +520,19 @@ function replayToSVG(p) {
       }
     }
     for (const name in lastValue) {
+      const v = lastValue[name];
       if (name === 'fillStyle' || name === 'strokeStyle') {
-        c2s[name] = normalizeColorForC2S(lastValue[name]);
+        if (typeof v === 'string') {
+          if (name === 'fillStyle') lastStringFill = v;
+          else                       lastStringStroke = v;
+          c2s[name] = normalizeColorForC2S(v);
+        } else {
+          // Don't carry a native gradient over to c2s — fall back to the
+          // current last-known-string for that channel.
+          c2s[name] = name === 'fillStyle' ? lastStringFill : lastStringStroke;
+        }
       } else {
-        c2s[name] = lastValue[name];
+        c2s[name] = v;
       }
     }
   }
@@ -528,19 +637,32 @@ function replayToSVG(p) {
     if (!sharedRasterCanvas || !sharedRasterHasContent) return;
     try {
       const dataUrl = sharedRasterCanvas.toDataURL();
+      // Emit BOTH a defs <pattern> (so legacy synthetic-vector code paths
+      // that reference it still resolve) AND a free-standing <image> at
+      // the SVG root, so user-invoked beginRasterRegion()/endRasterRegion()
+      // produces a visible raster layer with no shapes referencing it.
       const defs = c2s.__defs;
       const pat = c2s.__document.createElementNS(xmlns, 'pattern');
       pat.setAttribute('id', SHARED_RASTER_PATTERN_ID);
       pat.setAttribute('patternUnits', 'userSpaceOnUse');
       pat.setAttribute('x', '0'); pat.setAttribute('y', '0');
       pat.setAttribute('width', String(w)); pat.setAttribute('height', String(h));
-      const img = c2s.__document.createElementNS(xmlns, 'image');
-      img.setAttribute('x', '0'); img.setAttribute('y', '0');
-      img.setAttribute('width', String(w)); img.setAttribute('height', String(h));
-      img.setAttributeNS(xlink, 'xlink:href', dataUrl);
-      img.setAttribute('href', dataUrl);
-      pat.appendChild(img);
+      const patImg = c2s.__document.createElementNS(xmlns, 'image');
+      patImg.setAttribute('x', '0'); patImg.setAttribute('y', '0');
+      patImg.setAttribute('width', String(w)); patImg.setAttribute('height', String(h));
+      patImg.setAttributeNS(xlink, 'xlink:href', dataUrl);
+      patImg.setAttribute('href', dataUrl);
+      pat.appendChild(patImg);
       defs.appendChild(pat);
+      // Free-standing image: appended at the SVG root so it renders ABOVE
+      // every vector group. That matches the conceptual layering of a
+      // user-marked raster region (an opaque overlay region).
+      const rootImg = c2s.__document.createElementNS(xmlns, 'image');
+      rootImg.setAttribute('x', '0'); rootImg.setAttribute('y', '0');
+      rootImg.setAttribute('width', String(w)); rootImg.setAttribute('height', String(h));
+      rootImg.setAttributeNS(xlink, 'xlink:href', dataUrl);
+      rootImg.setAttribute('href', dataUrl);
+      c2s.__root.appendChild(rootImg);
     } catch (_) { /* CORS-tainted or OOM */ }
   };
   let inRasterRegion = false;
@@ -574,14 +696,10 @@ function replayToSVG(p) {
     // shape filled with its own per-call <pattern> (or the shared/legacy
     // pattern, or a solid color, depending on payload).
     if (op[0] === 3) {
-      try {
-        replaySyntheticVector(c2s, op[1], op[2], /* useSharedPattern (fallback) */ true);
-      } catch (e) {
-        if (typeof window !== 'undefined') {
-          window.__p5ExportSynthErr = (window.__p5ExportSynthErr || 0) + 1;
-          window.__p5ExportSynthErrMsg = String(e && e.message || e);
-        }
-      }
+      // useSharedPattern: a legacy fallback for synthetic vectors that
+      // don't carry their own per-call patternId (older builds; safe
+      // no-op for current pattern-plugin output).
+      try { replaySyntheticVector(c2s, op[1], op[2], true); } catch (_) {}
       continue;
     }
 
@@ -613,9 +731,38 @@ function replayToSVG(p) {
       } else {
         // Translate fillStyle / strokeStyle to rgba() if it's 8-digit hex.
         if (op[1] === 'fillStyle' || op[1] === 'strokeStyle') {
-          target[op[1]] = target === c2s
-            ? normalizeColorForC2S(op[2])
-            : op[2]; // native canvas understands 8-digit hex
+          const v = op[2];
+          const isFill = op[1] === 'fillStyle';
+          if (typeof v === 'string') {
+            if (isFill) lastStringFill = v;
+            else        lastStringStroke = v;
+            target[op[1]] = target === c2s ? normalizeColorForC2S(v) : v;
+          } else if (v && typeof v === 'object' && v.__p5ExportGradId) {
+            // Recorded gradient reference. Emit the SVG gradient in defs
+            // (idempotent) and set fillStyle to `url(#id)` so the next
+            // shape's fill picks up the real gradient.
+            const meta = GRADIENT_BY_ID.get(v.__p5ExportGradId);
+            const ok = target === c2s && emitSvgGradient(meta);
+            if (ok) {
+              target[op[1]] = `url(#${meta.id})`;
+            } else if (target === c2s) {
+              // Conic gradient or no metadata — fall back to last solid.
+              target[op[1]] = isFill ? lastStringFill : lastStringStroke;
+            }
+            // For native targets (rasterCtx) we don't apply the recorded
+            // gradient; that gradient was bound to the live ctx and can't
+            // be transferred. The rasterized output may be slightly off in
+            // gradient regions, but those regions are typically inside
+            // explicit raster regions anyway.
+          } else {
+            // Unknown CanvasGradient (e.g., user-built without going through
+            // our recorder proxy) or CanvasPattern — fall back to a solid.
+            if (target === c2s) {
+              target[op[1]] = isFill ? lastStringFill : lastStringStroke;
+            } else {
+              try { target[op[1]] = v; } catch (_) {}
+            }
+          }
         } else if (op[1] === 'globalCompositeOperation') {
           target[op[1]] = op[2];
           // canvas2svg has no SVG mapping for blend modes — stamp CSS
@@ -678,7 +825,12 @@ export function attachSVGExport(p5, fn, lifecycles) {
     // after raster regions are excluded. Otherwise sketches with an opaque
     // background (which keeps just one frame in the SVG) get falsely
     // flagged as "too big" based on the full multi-frame op log.
-    const HUGE_OPS_THRESHOLD = 100000;
+    // Threshold for falling back to raster on extreme op counts. 2M vector
+    // ops keeps the door open for dense line-art sketches (mountain-style
+    // hatching, particle clouds) while still catching pathological cases
+    // that would balloon to gigabyte-scale SVGs. Callers can override with
+    // `{ forceVector: true }` or `{ raster: true }` for explicit control.
+    const HUGE_OPS_THRESHOLD = 2000000;
     let vectorOpCount = 0;
     if (canRecord) {
       // Snapshot so the count we measure here matches the one replayToSVG
@@ -717,24 +869,40 @@ export function attachSVGExport(p5, fn, lifecycles) {
     const tooBigForVector =
       canRecord && !opts.forceVector && vectorOpCount > HUGE_OPS_THRESHOLD;
 
+    // Before falling back to raster, BLOCK the download and ask the user
+    // what to do (instead of silently producing a giant raster SVG).
+    // `{ raster: true }` / `{ forceVector: true }` skip the prompt;
+    // `{ silent: true }` keeps the legacy "warn-and-fallback" behavior.
+    const willFallBackToRaster =
+      !opts.raster && (!canRecord || tooBigForVector);
+
+    if (willFallBackToRaster && !opts.silent && typeof window !== 'undefined' && typeof window.confirm === 'function') {
+      const reason = tooBigForVector
+        ? `This sketch produced ${vectorOpCount.toLocaleString()} vector ops — too many to render as vector SVG cleanly (viewers crash above ~250k paths).`
+        : `This sketch's renderer (likely WEBGL) can't be captured as vector. SVG would only contain a single embedded PNG.`;
+      const ok = window.confirm(
+        `[p5.export] SVG export problem\n\n` +
+        `${reason}\n\n` +
+        `Click OK to export a raster-only SVG anyway (a single <image> tag) — useful for archival.\n` +
+        `Click Cancel to abort the download.\n\n` +
+        `Tips:\n` +
+        `  • Wrap expensive draws in beginRasterRegion()/endRasterRegion() for hybrid output.\n` +
+        `  • saveSVG('out', { forceVector: true }) — force vector despite the size.\n` +
+        `  • saveSVG('out', { silent: true })     — never prompt; matches old behavior.`
+      );
+      if (!ok) {
+        console.info('[p5.export] saveSVG cancelled by user');
+        return null;
+      }
+    }
+
     if (opts.raster || !canRecord || tooBigForVector) {
       const canvas = getCanvas(this);
       if (!canvas) throw new Error('[p5.export] saveSVG: no canvas found');
       if (tooBigForVector) {
-        const msg =
-          `SVG fell back to raster — the sketch produced ${vectorOpCount.toLocaleString()} vector ops after trimming, ` +
-          `which would be unmanageable as vector (most viewers crash above ~100k paths).\n\n` +
-          `Options:\n` +
-          `  • Wrap expensive draws in beginRasterRegion() / endRasterRegion() to make the result hybrid.\n` +
-          `  • Pass { forceVector: true } to override and accept the giant file.\n` +
-          `  • Pass { silent: true } to suppress this dialog.`;
-        console.warn('[p5.export]', msg);
-        if (!opts.silent && typeof window !== 'undefined' && typeof window.alert === 'function') {
-          // Defer so the alert doesn't block the SVG download.
-          setTimeout(() => window.alert('[p5.export]\n\n' + msg), 0);
-        }
+        console.warn(`[p5.export] saveSVG: ${vectorOpCount.toLocaleString()} vector ops — falling back to raster.`);
       } else if (!canRecord && !opts.raster) {
-        console.info('[p5.export] No SVG recording available (likely a WebGL sketch). Falling back to raster-in-SVG.');
+        console.info('[p5.export] saveSVG: WebGL renderer detected — embedding canvas as raster <image> in SVG.');
       }
       markup = rasterSVG(canvas);
     } else {
@@ -814,14 +982,19 @@ export function attachSVGExport(p5, fn, lifecycles) {
   // setup's content entirely, leaving the SVG with only what draw() drew.
   // p5 calls createCanvas internally if the user doesn't, so this catches
   // every sketch.
+  //
+  // We ALSO call wrapPatternPlugin here — once the renderer exists we know
+  // p5.pattern is loaded (if it ever will be) and we can re-bind window
+  // globals immediately. Doing it here (instead of in a lifecycle hook)
+  // makes the p5 1.x compatibility path work without relying on the order
+  // in which registerMethod-style hooks fire vs. user setup().
   const origCreateCanvas = fn.createCanvas;
   if (typeof origCreateCanvas === 'function') {
     fn.createCanvas = function (...args) {
       const result = origCreateCanvas.apply(this, args);
-      // A new createCanvas means a fresh renderer — clear any prior recorder
-      // so we don't carry over a now-orphaned proxy.
       this._p5ExportSVGRecorder = null;
       installRecorder(this);
+      try { wrapPatternPlugin(p5, this); } catch (_) { /* p5.pattern not loaded; fine */ }
       return result;
     };
   }
