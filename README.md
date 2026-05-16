@@ -10,19 +10,19 @@ Works with **p5.js 1.x and 2.x**. p5 is brought by you (CDN or bundler); this pa
 
 ```html
 <script src="https://cdn.jsdelivr.net/npm/p5@2/lib/p5.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/p5.export"></script>
+<script src="https://cdn.jsdelivr.net/npm/@munusshih/p5.export"></script>
 <script src="sketch.js"></script>
 ```
 
 ### npm + bundler
 
 ```bash
-npm install p5.export
+npm install @munusshih/p5.export
 ```
 
 ```js
 import 'p5';          // however you bring p5 onto the page
-import 'p5.export';   // auto-registers against the global p5
+import '@munusshih/p5.export';   // auto-registers against the global p5
 ```
 
 That's it. The GUI auto-mounts after `setup()` runs. Disable it with `window.p5ExportConfig = { autoGUI: false }` declared before this script loads, or remove it later with `removeExportGUI()`.

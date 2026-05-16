@@ -1,6 +1,6 @@
 {
-  "name": "p5.export",
-  "version": "0.1.0",
+  "name": "@munusshih/p5.export",
+  "version": "0.1.0-beta.0",
   "description": "A p5.js add-on for plug-and-play exports: PNG, JPG, WebP, animated WebP, GIF, MP4, WebM, SVG, PDF, STL, OBJ",
   "type": "module",
   "main": "./dist/p5.export.min.js",
