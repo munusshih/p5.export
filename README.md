@@ -179,10 +179,12 @@ npm run test:svg-path2d # p5 2.3+ vector primitive regression
 npm run test:webp       # sanity test for the animated WebP encoder
 ```
 
-Pushes to `main` publish a unique `-main.<run>.<attempt>` build to npm under
-the `latest` tag using npm Trusted Publishing (OIDC), with no long-lived npm
-token. Configure the package's trusted publisher on npmjs.com with these exact
-values:
+Every push to `main` finds the highest published `0.1.0-beta.N`, publishes the
+next beta number, and assigns it to npm's `latest` tag. The workflow then reads
+`@munusshih/p5.export@latest` back from npm and fails unless it matches the
+version just published. Publishing uses npm Trusted Publishing (OIDC), with no
+long-lived npm token. Configure the package's trusted publisher on npmjs.com
+with these exact values:
 
 - Provider: **GitHub Actions**
 - Organization or user: **munusshih**

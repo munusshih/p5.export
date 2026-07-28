@@ -36,13 +36,49 @@ jobs:
       - name: Build package
         run: npm run build
 
-      - name: Assign unique main build version
+      - name: Assign the next beta version
+        id: version
         shell: bash
         run: |
+          PACKAGE_NAME="$(node -p "require('./package.json').name")"
           BASE_VERSION="$(node -p "require('./package.json').version.split('-')[0]")"
-          npm version "${BASE_VERSION}-main.${GITHUB_RUN_ID}.${GITHUB_RUN_ATTEMPT}" --no-git-tag-version
+          PUBLISHED_VERSIONS="$(npm view "${PACKAGE_NAME}" versions --json)"
+          NEXT_BETA="$(
+            PUBLISHED_VERSIONS="${PUBLISHED_VERSIONS}" BASE_VERSION="${BASE_VERSION}" node - <<'NODE'
+          const versions = JSON.parse(process.env.PUBLISHED_VERSIONS || '[]');
+          const list = Array.isArray(versions) ? versions : [versions];
+          const prefix = `${process.env.BASE_VERSION}-beta.`;
+          const betaNumbers = list
+            .filter(version => version.startsWith(prefix))
+            .map(version => Number(version.slice(prefix.length)))
+            .filter(Number.isInteger);
+          console.log((betaNumbers.length ? Math.max(...betaNumbers) : -1) + 1);
+          NODE
+          )"
+          VERSION="${BASE_VERSION}-beta.${NEXT_BETA}"
+          npm version "${VERSION}" --no-git-tag-version
+          echo "package=${PACKAGE_NAME}" >> "${GITHUB_OUTPUT}"
+          echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
 
       - name: Publish to npm
         # npm exchanges GitHub's short-lived OIDC identity for publish
         # authorization. No NPM_TOKEN or other long-lived secret is used.
         run: npm publish --access public --tag latest
+
+      - name: Verify npm latest
+        shell: bash
+        env:
+          PACKAGE_NAME: ${{ steps.version.outputs.package }}
+          EXPECTED_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          for attempt in 1 2 3 4 5; do
+            ACTUAL_VERSION="$(npm view "${PACKAGE_NAME}@latest" version)"
+            if [ "${ACTUAL_VERSION}" = "${EXPECTED_VERSION}" ]; then
+              echo "${PACKAGE_NAME}@latest is ${EXPECTED_VERSION}"
+              exit 0
+            fi
+            echo "Registry reports ${ACTUAL_VERSION}; waiting for ${EXPECTED_VERSION}..."
+            sleep 3
+          done
+          echo "npm latest did not update to ${EXPECTED_VERSION}" >&2
+          exit 1
