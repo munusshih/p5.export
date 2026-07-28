@@ -40,7 +40,7 @@ export default defineConfig({
   root: '.',
   plugins: [prependPackageBanner],
   server: {
-    open: '/examples/index.html'
+    open: '/test/manual/gui-preview.html'
   },
   build: {
     lib: {

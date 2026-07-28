@@ -49,8 +49,11 @@ const PAUSE_ICON = '<rect x="2" y="1.5" width="2" height="7" rx="0.5" fill="curr
 const PANEL_HTML = `
 <div class="p5export-panel">
   <div class="p5export-header" data-el="header">
-    <span class="p5export-title" data-el="title">p5.export</span>
-    <button class="p5export-toggle" data-action="toggleCollapsed" title="Collapse">−</button>
+    <span class="p5export-title" data-el="title">
+      <span class="p5export-brand-mark">p5*</span>
+      <span>export</span>
+    </span>
+    <button class="p5export-toggle" data-el="collapseToggle" data-action="toggleCollapsed" title="Collapse" aria-label="Collapse export panel" aria-expanded="true">−</button>
   </div>
 
   <div class="p5export-tabs">
@@ -157,6 +160,7 @@ class ExportPanel {
 
     if (this.opts.title) this.title.textContent = this.opts.title;
     if (this.opts.collapsed) this.el.classList.add('is-collapsed');
+    this._syncCollapsedState();
     (opts.parent || document.body).appendChild(this.el);
     this._wireDrag();
   }
@@ -185,7 +189,18 @@ class ExportPanel {
     });
   }
 
-  _toggleCollapsed() { this.el.classList.toggle('is-collapsed'); }
+  _toggleCollapsed() {
+    this.el.classList.toggle('is-collapsed');
+    this._syncCollapsedState();
+  }
+
+  _syncCollapsedState() {
+    const collapsed = this.el.classList.contains('is-collapsed');
+    this.collapseToggle.textContent = collapsed ? '+' : '−';
+    this.collapseToggle.title = collapsed ? 'Expand' : 'Collapse';
+    this.collapseToggle.setAttribute('aria-label', `${collapsed ? 'Expand' : 'Collapse'} export panel`);
+    this.collapseToggle.setAttribute('aria-expanded', String(!collapsed));
+  }
 
   _switchTab(tab) {
     this.tab = tab;
@@ -440,31 +455,83 @@ class ExportPanel {
   // ─── Dragging ──────────────────────────────────────────────────────────
 
   _wireDrag() {
-    let startX = 0, startY = 0, origX = 0, origY = 0, dragging = false;
-    const onMove = (e) => {
-      if (!dragging) return;
-      this.el.style.left = (origX + e.clientX - startX) + 'px';
-      this.el.style.top  = (origY + e.clientY - startY) + 'px';
+    const VIEWPORT_GAP = 8;
+    let startX = 0, startY = 0, origX = 0, origY = 0;
+    let dragging = false, activePointer = null;
+
+    const clamp = (value, min, max) => Math.min(Math.max(value, min), Math.max(min, max));
+    const positionWithinViewport = (left, top) => {
+      const r = this.el.getBoundingClientRect();
+      const maxLeft = window.innerWidth - r.width - VIEWPORT_GAP;
+      const maxTop = window.innerHeight - r.height - VIEWPORT_GAP;
+      this.el.style.left = clamp(left, VIEWPORT_GAP, maxLeft) + 'px';
+      this.el.style.top = clamp(top, VIEWPORT_GAP, maxTop) + 'px';
+      this.el.style.right = 'auto';
     };
-    const onUp = () => { dragging = false; document.removeEventListener('mousemove', onMove); };
-    this.header.addEventListener('mousedown', (e) => {
-      if (e.target.closest('.p5export-toggle')) return;
+
+    this._clampToViewport = () => {
+      const r = this.el.getBoundingClientRect();
+      positionWithinViewport(r.left, r.top);
+    };
+
+    const onMove = (e) => {
+      if (!dragging || e.pointerId !== activePointer) return;
+      positionWithinViewport(
+        origX + e.clientX - startX,
+        origY + e.clientY - startY
+      );
+    };
+    const onUp = (e) => {
+      if (!dragging || e.pointerId !== activePointer) return;
+      dragging = false;
+      if (this.header.hasPointerCapture(activePointer)) {
+        this.header.releasePointerCapture(activePointer);
+      }
+      activePointer = null;
+    };
+
+    const onDown = (e) => {
+      if (e.button !== 0 || e.target.closest('.p5export-toggle')) return;
+      e.preventDefault();
       dragging = true;
+      activePointer = e.pointerId;
       startX = e.clientX; startY = e.clientY;
       const r = this.el.getBoundingClientRect();
       origX = r.left; origY = r.top;
-      this.el.style.left = origX + 'px';
-      this.el.style.top  = origY + 'px';
-      this.el.style.right = 'auto';
-      document.addEventListener('mousemove', onMove);
-      document.addEventListener('mouseup', onUp, { once: true });
-    });
+      positionWithinViewport(origX, origY);
+      this.header.setPointerCapture(activePointer);
+    };
+
+    this.header.addEventListener('pointerdown', onDown);
+    this.header.addEventListener('pointermove', onMove);
+    this.header.addEventListener('pointerup', onUp);
+    this.header.addEventListener('pointercancel', onUp);
+    window.addEventListener('resize', this._clampToViewport);
+
+    // Tab changes, collapse/expand, and video previews all change the panel
+    // height. Re-clamp after any such layout change so the bottom edge cannot
+    // grow beyond the viewport even when the user is not actively dragging.
+    if (typeof ResizeObserver !== 'undefined') {
+      this._dragResizeObserver = new ResizeObserver(this._clampToViewport);
+      this._dragResizeObserver.observe(this.el);
+    }
+
+    this._dragHandlers = { onDown, onMove, onUp };
+    this._clampToViewport();
   }
 
   destroy() {
     clearInterval(this._statusTimer);
     this._pausePreview();
     if (this.buffer) this.buffer.clear();
+    if (this._dragHandlers) {
+      this.header.removeEventListener('pointerdown', this._dragHandlers.onDown);
+      this.header.removeEventListener('pointermove', this._dragHandlers.onMove);
+      this.header.removeEventListener('pointerup', this._dragHandlers.onUp);
+      this.header.removeEventListener('pointercancel', this._dragHandlers.onUp);
+    }
+    if (this._clampToViewport) window.removeEventListener('resize', this._clampToViewport);
+    if (this._dragResizeObserver) this._dragResizeObserver.disconnect();
     this.el.remove();
   }
 }

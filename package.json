@@ -18,6 +18,7 @@
   ],
   "scripts": {
     "dev": "vite",
+    "dev:gui": "vite --open /test/manual/gui-preview.html",
     "build": "vite build",
     "preview": "vite preview",
     "test:sketches": "node scripts/compare-sketches.mjs",

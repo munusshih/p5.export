@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>p5.export GUI preview</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      color: #333;
+      background: #f4f4f4;
+      font: 13px/1.45 Montserrat, "Avenir Next", Avenir, Arial, sans-serif;
+    }
+    .preview-bar {
+      display: flex;
+      height: 44px;
+      align-items: center;
+      gap: 12px;
+      padding-right: 16px;
+      background: #fff;
+      border-bottom: 1px dashed #b5b5b5;
+    }
+    .preview-mark {
+      display: grid;
+      width: 56px;
+      height: 44px;
+      place-items: center;
+      color: #fff;
+      background: #ed225d;
+      font-size: 18px;
+      font-weight: 700;
+    }
+    .preview-bar strong { font-size: 13px; }
+    .preview-bar span:last-child { margin-left: auto; color: #6b6b6b; }
+    main {
+      display: grid;
+      grid-template-columns: minmax(300px, 1fr) minmax(420px, 1.15fr);
+      min-height: calc(100vh - 44px);
+    }
+    .notes {
+      padding: 32px;
+      background: #fff;
+      border-right: 1px solid #b5b5b5;
+    }
+    h1 { margin: 0 0 10px; font-size: 22px; }
+    p { max-width: 48ch; color: #5d5d5d; }
+    code {
+      padding: 2px 4px;
+      color: #b31545;
+      background: #f5f5f5;
+      border: 1px solid #ddd;
+    }
+    .canvas-area {
+      display: grid;
+      place-items: center;
+      padding: 32px;
+      background-color: #eee;
+      background-image:
+        linear-gradient(45deg, #e2e2e2 25%, transparent 25%),
+        linear-gradient(-45deg, #e2e2e2 25%, transparent 25%),
+        linear-gradient(45deg, transparent 75%, #e2e2e2 75%),
+        linear-gradient(-45deg, transparent 75%, #e2e2e2 75%);
+      background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+      background-size: 16px 16px;
+    }
+    canvas { border: 1px solid #b5b5b5; box-shadow: 4px 4px 0 rgba(0, 0, 0, 0.12); }
+  </style>
+  <script src="/node_modules/p5/lib/p5.js"></script>
+  <script type="module" src="/src/index.js"></script>
+</head>
+<body>
+  <header class="preview-bar">
+    <div class="preview-mark">p5*</div>
+    <strong>p5.export GUI preview</strong>
+    <span>Drag the panel · switch tabs · test exports</span>
+  </header>
+  <main>
+    <section class="notes">
+      <h1>Export panel</h1>
+      <p>
+        This page loads <code>src/index.js</code> directly through Vite, so
+        GUI source and CSS changes appear without publishing the package.
+      </p>
+      <p>
+        The animated sketch also exercises vector circles, transforms,
+        translucent strokes, and the filled center dot.
+      </p>
+    </section>
+    <section class="canvas-area" id="canvas-area"></section>
+  </main>
+
+  <script>
+    function setup() {
+      const canvas = createCanvas(400, 400);
+      canvas.parent('canvas-area');
+      angleMode(DEGREES);
+    }
+
+    function draw() {
+      background(245);
+      translate(width / 2, height / 2);
+      rotate(frameCount * 0.15);
+      noFill();
+      stroke(30, 80);
+      strokeWeight(1.5);
+      for (let i = 0; i < 36; i++) {
+        rotate(10);
+        const distance = 70 + sin(frameCount + i * 12) * 20;
+        const size = 80 + cos(frameCount * 0.7 + i * 8) * 25;
+        circle(distance, 0, size);
+      }
+      fill(30);
+      noStroke();
+      circle(0, 0, 8);
+    }
+  </script>
+</body>
+</html>

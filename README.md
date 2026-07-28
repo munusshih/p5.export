@@ -186,7 +186,8 @@ MP4 falls back to WebM automatically if the browser's `MediaRecorder` can't enco
 ```bash
 npm install
 npm run build           # writes dist/p5.export.js + dist/p5.export.min.js
-npm run dev             # vite dev server at /examples/index.html
+npm run dev             # Vite dev server; opens the live GUI preview
+npm run dev:gui         # explicitly open /test/manual/gui-preview.html
 npm run test:sketches   # headless harness over examples/ — exports each format
 npm run test:svg-path2d # p5 2.3+ vector primitive regression
 npm run test:webp       # sanity test for the animated WebP encoder

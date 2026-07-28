@@ -1,190 +1,322 @@
-/* p5.export GUI — small surface area, intentionally minimal CSS. */
+/* p5.export GUI — visually aligned with the p5.js Web Editor's light UI. */
 
 .p5export-panel {
+  --p5export-pink: #ed225d;
+  --p5export-pink-dark: #d4144f;
+  --p5export-ink: #333;
+  --p5export-muted: #6b6b6b;
+  --p5export-line: #b5b5b5;
+  --p5export-line-soft: #d6d6d6;
+  --p5export-toolbar: #f4f4f4;
+  --p5export-canvas: #fff;
+
   position: fixed;
   top: 16px;
   right: 16px;
   z-index: 99999;
-  width: 240px;
-  font: 12px ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  color: #1c1d20;
-  background: #fff;
-  border: 1px solid #ebebee;
-  border-radius: 8px;
-  box-shadow: 0 4px 16px -6px rgba(20, 22, 28, 0.08);
-  user-select: none;
+  width: 276px;
+  max-width: calc(100vw - 16px);
+  max-height: calc(100vh - 16px);
   overflow: hidden;
+  color: var(--p5export-ink);
+  background: var(--p5export-canvas);
+  border: 1px solid var(--p5export-line);
+  border-radius: 0;
+  box-shadow: 3px 3px 0 rgba(0, 0, 0, 0.12);
+  font-family: Montserrat, sans-serif;
+  font-size: 12px;
+  font-style: normal;
+  font-weight: 400;
+  line-height: normal;
+  letter-spacing: normal;
+  word-spacing: 0;
+  user-select: none;
 }
-/* Default box-sizing is content-box on inputs/selects, which makes
-   `width: 100%` plus padding overflow the grid column. Reset everything
-   inside the panel to border-box so 100% means 100%. */
+
+/* Native form controls default to content-box. Keep the panel's geometry
+   predictable and isolated from whatever CSS the sketch page is using. */
 .p5export-panel *, .p5export-panel *::before, .p5export-panel *::after {
   box-sizing: border-box;
 }
 
 .p5export-header {
   display: flex;
+  min-height: 42px;
   align-items: center;
   justify-content: space-between;
-  padding: 10px 12px;
+  padding: 0 8px 0 0;
+  background: var(--p5export-toolbar);
+  border-bottom: 1px dashed var(--p5export-line);
   cursor: grab;
+  touch-action: none;
 }
-.p5export-title { font-weight: 500; }
+.p5export-header:active { cursor: grabbing; }
+
+.p5export-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 400;
+}
+.p5export-brand-mark {
+  display: inline-flex;
+  width: 48px;
+  min-height: 41px;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  background: var(--p5export-pink);
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: -0.8px;
+}
 .p5export-toggle {
-  appearance: none;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  color: var(--p5export-ink);
   background: transparent;
-  border: 0;
+  border: 1px solid transparent;
+  border-radius: 0;
+  appearance: none;
   cursor: pointer;
-  color: #7a7c82;
-  font: inherit;
-  font-size: 14px;
-  padding: 0 4px;
+  font-family: inherit;
+  font-size: 18px;
+  line-height: 22px;
+}
+.p5export-toggle:hover {
+  background: #e1e1e1;
+  border-color: var(--p5export-line);
 }
 
 .p5export-tabs {
-  display: flex;
-  gap: 16px;
-  padding: 0 12px;
-  border-bottom: 1px solid #ebebee;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  padding: 0;
+  background: var(--p5export-toolbar);
+  border-bottom: 1px solid var(--p5export-line);
 }
 .p5export-tab {
-  appearance: none;
+  min-height: 35px;
+  margin: 0;
+  padding: 0 12px;
+  color: var(--p5export-muted);
   background: transparent;
   border: 0;
-  border-bottom: 1px solid transparent;
-  margin-bottom: -1px;
-  padding: 6px 0;
-  color: #7a7c82;
-  font: inherit;
+  border-right: 1px solid var(--p5export-line-soft);
+  border-bottom: 3px solid transparent;
+  border-radius: 0;
+  appearance: none;
   cursor: pointer;
+  font: inherit;
+  text-align: left;
 }
-.p5export-tab.is-active { color: #1c1d20; border-bottom-color: #1c1d20; }
+.p5export-tab:last-child { border-right: 0; }
+.p5export-tab:hover { color: var(--p5export-ink); background: #e9e9e9; }
+.p5export-tab.is-active {
+  color: var(--p5export-pink);
+  background: var(--p5export-canvas);
+  border-bottom-color: var(--p5export-pink);
+  font-weight: 400;
+}
 
-.p5export-body { padding: 12px; }
+.p5export-body {
+  max-height: calc(100vh - 94px);
+  padding: 14px 12px 12px;
+  overflow-y: auto;
+}
 .p5export-panel.is-collapsed .p5export-body,
 .p5export-panel.is-collapsed .p5export-tabs { display: none; }
 
-/* `:not([hidden])` so our `display: flex` doesn't override the UA's
-   `[hidden] { display: none }` (same specificity, ours wins on order
-   otherwise — and we want the attribute to hide the view). */
+/* `:not([hidden])` prevents these layout rules from defeating [hidden]. */
 .p5export-view:not([hidden]) {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
 }
 
 .p5export-row {
   display: grid;
-  grid-template-columns: 60px 1fr;
+  grid-template-columns: 68px minmax(0, 1fr);
   align-items: center;
   gap: 8px;
 }
-.p5export-row label { color: #7a7c82; }
+.p5export-row > label:first-child {
+  color: var(--p5export-muted);
+  font-size: 12px;
+  font-weight: 400;
+}
 .p5export-check {
   display: flex;
+  min-height: 30px;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
+  color: var(--p5export-ink);
   cursor: pointer;
 }
-.p5export-check input { margin: 0; cursor: pointer; }
+.p5export-check input {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: var(--p5export-pink);
+  cursor: pointer;
+}
 
-/* Inputs and selects share every visual property — keep them in one rule. */
 .p5export-input,
 .p5export-select {
   width: 100%;
+  min-height: 32px;
   padding: 6px 8px;
-  border: 1px solid #ebebee;
-  border-radius: 4px;
+  color: var(--p5export-ink);
   background: #fff;
+  border: 1px solid var(--p5export-line);
+  border-radius: 0;
+  outline: 0;
   font: inherit;
-  color: inherit;
 }
-.p5export-input::placeholder { color: #7a7c82; }
+.p5export-input:hover,
+.p5export-select:hover { border-color: #777; }
+.p5export-input:focus,
+.p5export-select:focus {
+  border-color: var(--p5export-pink);
+  box-shadow: 0 0 0 1px var(--p5export-pink);
+}
+.p5export-input::placeholder { color: #929292; }
 .p5export-select { cursor: pointer; }
+.p5export-input:disabled,
+.p5export-select:disabled {
+  color: #8d8d8d;
+  background: #ececec;
+  cursor: not-allowed;
+}
 
 .p5export-btn {
-  padding: 8px;
-  border: 0;
-  border-radius: 4px;
-  background: #1c1d20;
+  min-height: 34px;
+  padding: 7px 12px;
   color: #fff;
-  font: inherit;
+  background: var(--p5export-pink);
+  border: 1px solid var(--p5export-pink);
+  border-radius: 0;
+  appearance: none;
   cursor: pointer;
+  font: inherit;
+  font-weight: 700;
+  line-height: 12px;
 }
+.p5export-btn:hover {
+  background: var(--p5export-pink-dark);
+  border-color: var(--p5export-pink-dark);
+}
+.p5export-btn:active { transform: translate(1px, 1px); }
 .p5export-btn.is-ghost {
-  background: transparent;
-  color: #1c1d20;
-  border: 1px solid #ebebee;
+  color: var(--p5export-ink);
+  background: var(--p5export-toolbar);
+  border-color: var(--p5export-line);
 }
-.p5export-btn.is-danger { background: #b9322a; }
-.p5export-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+.p5export-btn.is-ghost:hover { background: #e5e5e5; }
+.p5export-btn.is-danger {
+  color: #fff;
+  background: #b52b46;
+  border-color: #b52b46;
+}
+.p5export-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  transform: none;
+}
 
-.p5export-status { color: #7a7c82; }
-.p5export-status.is-error { color: #b9322a; }
-/* `hidden` rather than zero-height: the empty default state takes no
-   vertical space at all (no min-height to reserve). */
+.p5export-status {
+  padding: 7px 8px;
+  color: var(--p5export-muted);
+  background: var(--p5export-toolbar);
+  border-left: 3px solid var(--p5export-line);
+}
+.p5export-status.is-error {
+  color: #8d1732;
+  background: #fff0f4;
+  border-left-color: var(--p5export-pink);
+}
 .p5export-status[hidden] { display: none; }
 
 /* Video preview */
-.p5export-preview:not([hidden]) { display: flex; flex-direction: column; gap: 6px; }
+.p5export-preview:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
 .p5export-preview-canvas {
   display: block;
   width: 100%;
-  border: 1px solid #ebebee;
-  border-radius: 4px;
+  background: #eee;
+  border: 1px solid var(--p5export-line);
+  border-radius: 0;
   image-rendering: pixelated;
 }
 .p5export-preview-controls {
   display: flex;
   align-items: center;
   gap: 8px;
-  /* Vertical breathing room above and below the row so it doesn't crowd
-     the preview canvas above or the export button below. */
   padding: 6px 0;
 }
-/* Just the icon — no border, no fill, no fixed-size button frame.
-   Hover bumps opacity instead of changing color/background. */
 .p5export-play {
-  width: 11px;
-  height: 11px;
-  border: 0;
-  background: transparent;
-  color: #1c1d20;
-  cursor: pointer;
-  padding: 0;
-  opacity: 0.7;
-}
-.p5export-play:hover { opacity: 1; }
-.p5export-play svg { width: 100%; height: 100%; display: block; }
-.p5export-timeline {
-  flex: 1;
-  height: 2px;
-  appearance: none;
-  -webkit-appearance: none;
-  background: #ebebee;
-  border-radius: 999px;
-  cursor: pointer;
-  outline: 0;
-}
-/* IMPORTANT: -webkit-slider-thumb and -moz-range-thumb MUST be in
-   separate rules. Putting both selectors in one comma-grouped rule
-   makes the browser throw the whole rule away when it can't parse the
-   other engine's pseudo-element, so the default blue thumb shows up.
-   See: https://css-tricks.com/sliding-nightmare-understanding-range-input */
-.p5export-timeline::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  appearance: none;
-  width: 8px; height: 8px;
+  width: 24px;
+  height: 24px;
+  padding: 6px;
+  color: #fff;
+  background: var(--p5export-pink);
   border: 0;
   border-radius: 50%;
-  background: #1c1d20;
+  cursor: pointer;
+}
+.p5export-play:hover { background: var(--p5export-pink-dark); }
+.p5export-play svg { display: block; width: 100%; height: 100%; }
+.p5export-timeline {
+  flex: 1;
+  height: 3px;
+  margin: 0;
+  background: var(--p5export-line);
+  border-radius: 0;
+  outline: 0;
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: pointer;
+}
+/* Browser-specific slider thumbs must remain in separate selector rules. */
+.p5export-timeline::-webkit-slider-thumb {
+  width: 10px;
+  height: 16px;
+  background: var(--p5export-pink);
+  border: 0;
+  border-radius: 0;
+  appearance: none;
+  -webkit-appearance: none;
   cursor: grab;
 }
 .p5export-timeline::-moz-range-thumb {
-  width: 8px; height: 8px;
+  width: 10px;
+  height: 16px;
+  background: var(--p5export-pink);
   border: 0;
-  border-radius: 50%;
-  background: #1c1d20;
+  border-radius: 0;
   cursor: grab;
 }
-.p5export-time { color: #7a7c82; font-variant-numeric: tabular-nums; }
+.p5export-time {
+  min-width: 29px;
+  color: var(--p5export-muted);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.p5export-tab:focus-visible,
+.p5export-toggle:focus-visible,
+.p5export-btn:focus-visible,
+.p5export-play:focus-visible {
+  outline: 2px solid var(--p5export-pink);
+  outline-offset: -2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .p5export-btn:active { transform: none; }
+}
