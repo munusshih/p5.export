@@ -1,5 +1,9 @@
 # p5.export
 
+<p align="center">
+  <img src="https://raw.githubusercontent.com/munusshih/p5.export/main/p5.export.png" alt="p5.export panel previewing an animated p5.js sketch" width="900">
+</p>
+
 [![npm version](https://img.shields.io/npm/v/%40munusshih%2Fp5.export?logo=npm&color=cb3837)](https://www.npmjs.com/package/@munusshih/p5.export)
 [![npm downloads](https://img.shields.io/npm/dm/%40munusshih%2Fp5.export?logo=npm)](https://www.npmjs.com/package/@munusshih/p5.export)
 [![license](https://img.shields.io/npm/l/%40munusshih%2Fp5.export)](./LICENSE)
