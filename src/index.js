@@ -7,7 +7,7 @@
  * present (using `registerAddon` on p5 2.0, `registerMethod` on p5 1.x).
  *
  * Usage (browser, drop-in):
- *   <script src="https://cdn.jsdelivr.net/npm/p5@2/lib/p5.js"></script>
+ *   <script src="https://cdn.jsdelivr.net/npm/p5@latest/lib/p5.js"></script>
  *   <script src="p5.export.min.js"></script>
  *
  * Usage (ES modules):

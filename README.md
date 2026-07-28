@@ -9,7 +9,7 @@ Works with **p5.js 1.x and 2.x**. p5 is brought by you (CDN or bundler); this pa
 ### Drop-in `<script>`
 
 ```html
-<script src="https://cdn.jsdelivr.net/npm/p5@2/lib/p5.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/p5@latest/lib/p5.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@munusshih/p5.export"></script>
 <script src="sketch.js"></script>
 ```
