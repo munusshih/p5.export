@@ -14,9 +14,17 @@ Works with **p5.js 1.x and 2.x**. p5 is brought by you (CDN or bundler); this pa
 ### Drop-in `<script>`
 
 ```html
-<script src="https://cdn.jsdelivr.net/npm/p5@latest/lib/p5.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/@munusshih/p5.export"></script>
+<script src="https://unpkg.com/p5@latest/lib/p5.min.js"></script>
+<script src="https://unpkg.com/@munusshih/p5.export@latest"></script>
 <script src="sketch.js"></script>
+```
+
+`@latest` follows npm's current `latest` release. For a reproducible production
+site, replace it with the exact version shown by the npm badge above, for
+example:
+
+```html
+<script src="https://unpkg.com/@munusshih/p5.export@0.1.0-beta.8/dist/p5.export.min.js"></script>
 ```
 
 ### npm + bundler
