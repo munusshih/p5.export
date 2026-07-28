@@ -1,6 +1,6 @@
 {
   "name": "@munusshih/p5.export",
-  "version": "0.1.0-beta.1",
+  "version": "0.1.0-beta.5",
   "description": "A p5.js add-on for plug-and-play exports: PNG, JPG, WebP, animated WebP, GIF, MP4, WebM, SVG, PDF, STL, OBJ",
   "type": "module",
   "main": "./dist/p5.export.min.js",
@@ -21,6 +21,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "test:sketches": "node scripts/compare-sketches.mjs",
+    "test:svg-path2d": "npm run build && node scripts/test-svg-path2d.mjs",
     "test:webp": "node scripts/test-webp.mjs",
     "prepublishOnly": "npm run build"
   },
@@ -72,7 +73,7 @@
   },
   "devDependencies": {
     "jspdf": "^2.5.2",
-    "p5": "^2.0.0",
+    "p5": "^2.3.1",
     "playwright": "^1.49.0",
     "vite": "^5.4.0"
   }

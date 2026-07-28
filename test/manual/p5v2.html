@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>p5.export manual test — p5 2.x</title>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 24px; color: #111; }
+    h1 { font-size: 18px; margin: 0 0 4px; }
+    .sub { color: #666; margin: 0 0 16px; font-size: 13px; }
+    #status { border: 1px solid #ddd; border-radius: 8px; padding: 12px 14px;
+              font: 13px/1.6 ui-monospace, Menlo, monospace; max-width: 560px; }
+    .ok   { color: #137333; font-weight: 600; }
+    .bad  { color: #c5221f; font-weight: 600; }
+    .note { color: #666; margin-top: 14px; font-size: 12px; max-width: 560px; }
+  </style>
+  <!-- p5 2.x via drop-in <script> (UMD/global). -->
+  <script src="https://cdn.jsdelivr.net/npm/p5@2/lib/p5.js"></script>
+  <!-- Local built add-on (UMD). Loaded AFTER p5, like the README drop-in. -->
+  <script src="../../dist/p5.export.min.js"></script>
+</head>
+<body>
+  <h1>p5.export manual test — p5 <strong>2.x</strong></h1>
+  <p class="sub">Expected: the floating <em>p5.export</em> GUI panel auto-mounts (top-right by default) and the box below summarizes detection.</p>
+  <div id="status">running…</div>
+  <p class="note">
+    PASS criteria: p5 version starts with <code>2.</code>, registration path is
+    <code>registerAddon (2.x)</code>, and “GUI panel mounted” is <span class="ok">yes</span>.
+    The panel itself should be visible and draggable; try a PNG export from it.
+  </p>
+
+  <script>
+    // Simple global-mode sketch.
+    function setup() {
+      const c = createCanvas(320, 200);
+      c.position(24, 320);
+    }
+    function draw() {
+      background(245);
+      noStroke();
+      fill(20, 120, 220);
+      circle(160 + 60 * sin(frameCount * 0.03), 100, 70);
+    }
+
+    // Self-reporting status (no DevTools needed). p5.export logs a single
+    // info line at registration; capture it to show which path was taken.
+    (function () {
+      let regLine = '';
+      const orig = console.info;
+      console.info = function (...a) {
+        const s = a.join(' ');
+        if (s.includes('[p5.export]')) regLine = s;
+        return orig.apply(console, a);
+      };
+      const el = document.getElementById('status');
+      const started = Date.now();
+      const tick = setInterval(() => {
+        const p5v = (window.p5 && window.p5.VERSION) || '(not loaded)';
+        const path = window.p5 && typeof window.p5.registerAddon === 'function'
+          ? 'registerAddon (2.x)'
+          : (window.p5 ? 'registerMethod (1.x)' : '(p5 missing)');
+        const mounted = !!document.querySelector('.p5export-panel');
+        const elapsed = ((Date.now() - started) / 1000).toFixed(1);
+        el.innerHTML =
+          'p5 version: <strong>' + p5v + '</strong><br>' +
+          'registration path: <strong>' + path + '</strong><br>' +
+          'GUI panel mounted: <span class="' + (mounted ? 'ok">yes' : 'bad">no') + '</span><br>' +
+          'p5.export log: ' + (regLine ? regLine.replace('[p5.export] ', '') : '(none yet)') + '<br>' +
+          '<span style="color:#999">elapsed ' + elapsed + 's</span>';
+        if (mounted) clearInterval(tick);
+      }, 200);
+      setTimeout(() => clearInterval(tick), 15000);
+    })();
+  </script>
+</body>
+</html>

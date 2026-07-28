@@ -1,0 +1,48 @@
+name: Publish main to npm
+
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: npm-main
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+
+      - name: Use an OIDC-capable npm CLI
+        run: npm install --global "npm@^11.5.1"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build package
+        run: npm run build
+
+      - name: Assign unique main build version
+        shell: bash
+        run: |
+          BASE_VERSION="$(node -p "require('./package.json').version.split('-')[0]")"
+          npm version "${BASE_VERSION}-main.${GITHUB_RUN_ID}.${GITHUB_RUN_ATTEMPT}" --no-git-tag-version
+
+      - name: Publish to npm
+        # npm exchanges GitHub's short-lived OIDC identity for publish
+        # authorization. No NPM_TOKEN or other long-lived secret is used.
+        run: npm publish --access public --tag latest

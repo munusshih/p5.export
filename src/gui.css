@@ -80,6 +80,13 @@
   gap: 8px;
 }
 .p5export-row label { color: #7a7c82; }
+.p5export-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+.p5export-check input { margin: 0; cursor: pointer; }
 
 /* Inputs and selects share every visual property — keep them in one rule. */
 .p5export-input,

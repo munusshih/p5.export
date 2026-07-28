@@ -69,6 +69,12 @@ const PANEL_HTML = `
         <label>Scale</label>
         <select class="p5export-select" data-el="imageScale"></select>
       </div>
+      <div class="p5export-row" data-el="svgOutlineRow" hidden>
+        <label>Text</label>
+        <label class="p5export-check">
+          <input type="checkbox" data-el="svgOutline" checked> Outline (vector)
+        </label>
+      </div>
       <div class="p5export-row">
         <label>Name</label>
         <input class="p5export-input" type="text" placeholder="filename" data-el="imageFilename">
@@ -195,9 +201,12 @@ class ExportPanel {
 
   /** Scale only applies to raster formats; grey it out for SVG. */
   _refreshImageScaleEnabled() {
-    const enabled = SCALE_APPLIES_TO_IMAGE.has(this.imageFormat.value);
+    const fmt = this.imageFormat.value;
+    const enabled = SCALE_APPLIES_TO_IMAGE.has(fmt);
     this.imageScale.disabled = !enabled;
     this.imageScaleRow.style.opacity = enabled ? '' : '0.45';
+    // The "outline text" toggle only makes sense for SVG.
+    if (this.svgOutlineRow) this.svgOutlineRow.toggleAttribute('hidden', fmt !== 'svg');
   }
 
   async _saveImage() {
@@ -211,7 +220,7 @@ class ExportPanel {
       if (fmt === 'png')       await this.p.savePNG(name, opts);
       else if (fmt === 'jpg')  await this.p.saveJPG(name, opts);
       else if (fmt === 'webp') await this.p.saveWebP(name, opts);
-      else if (fmt === 'svg')  this.p.saveSVG(name);
+      else if (fmt === 'svg')  this.p.saveSVG(name, { outlineText: !!(this.svgOutline && this.svgOutline.checked) });
       else if (fmt === 'pdf')  await this.p.savePDF(name, opts);
       else if (fmt === 'stl' || fmt === 'obj') {
         this._setStatus(this.imageStatus,

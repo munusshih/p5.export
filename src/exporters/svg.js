@@ -161,6 +161,107 @@ function patchC2S() {
  */
 const DEFAULT_MAX_FRAMES = 60;
 
+// p5 2.3 switched its P2D renderer to build many primitives in a native
+// Path2D and then call `ctx.fill(path)` / `ctx.stroke(path)`. Native Path2D
+// objects are intentionally opaque: they stringify as `{}` and canvas2svg
+// cannot consume them. Keep a sidecar command list by instrumenting the
+// native Path2D prototype, then store that portable list in the op log.
+//
+// This stays useful outside p5 too: direct drawingContext Path2D usage can
+// now be replayed as vector as long as the path was built with API calls
+// (rather than only from an SVG path-data constructor string).
+const PATH2D_COMMANDS = new WeakMap();
+let _path2DPatched = false;
+
+function patchPath2DRecording() {
+  if (_path2DPatched || typeof Path2D === 'undefined') return;
+  _path2DPatched = true;
+
+  const proto = Path2D.prototype;
+  const methods = [
+    'moveTo', 'lineTo', 'bezierCurveTo', 'quadraticCurveTo',
+    'arc', 'arcTo', 'ellipse', 'rect', 'roundRect', 'closePath'
+  ];
+
+  for (const name of methods) {
+    const original = proto[name];
+    if (typeof original !== 'function' || original.__p5ExportWrapped) continue;
+    const wrapped = function (...args) {
+      let commands = PATH2D_COMMANDS.get(this);
+      if (!commands) {
+        commands = [];
+        PATH2D_COMMANDS.set(this, commands);
+      }
+      // Copy the argument list: callers sometimes reuse/mutate arrays passed
+      // to roundRect(), and the SVG should reflect the values at draw time.
+      commands.push([name, args.map(value => Array.isArray(value) ? value.slice() : value)]);
+      return original.apply(this, args);
+    };
+    wrapped.__p5ExportWrapped = true;
+    try { proto[name] = wrapped; } catch (_) { /* locked-down browser */ }
+  }
+
+  // Preserve paths composed from other Path2D instances. DOMMatrix values
+  // are flattened to their six 2D components so the op log remains portable.
+  const originalAddPath = proto.addPath;
+  if (typeof originalAddPath === 'function' && !originalAddPath.__p5ExportWrapped) {
+    const wrappedAddPath = function (path, transform) {
+      const source = PATH2D_COMMANDS.get(path);
+      if (source && source.length) {
+        let commands = PATH2D_COMMANDS.get(this);
+        if (!commands) {
+          commands = [];
+          PATH2D_COMMANDS.set(this, commands);
+        }
+        const matrix = transform
+          ? [transform.a, transform.b, transform.c, transform.d, transform.e, transform.f]
+          : null;
+        commands.push(['addPath', source.map(([name, args]) => [name, args.slice()]), matrix]);
+      }
+      return originalAddPath.apply(this, arguments);
+    };
+    wrappedAddPath.__p5ExportWrapped = true;
+    try { proto.addPath = wrappedAddPath; } catch (_) { /* locked-down browser */ }
+  }
+}
+
+function serializePath2D(value) {
+  if (!value || typeof value !== 'object') return null;
+  const commands = PATH2D_COMMANDS.get(value);
+  if (!commands) return null;
+  return {
+    __p5ExportPath2D: commands.map(command => {
+      if (command[0] === 'addPath') {
+        return ['addPath', command[1].map(([name, args]) => [name, args.slice()]), command[2] && command[2].slice()];
+      }
+      return [command[0], command[1].map(arg => Array.isArray(arg) ? arg.slice() : arg)];
+    })
+  };
+}
+
+function replayPath2D(target, serialized) {
+  const commands = serialized && serialized.__p5ExportPath2D;
+  if (!commands) return false;
+
+  target.beginPath();
+  const replayCommands = (list) => {
+    for (const command of list) {
+      const name = command[0];
+      if (name === 'addPath') {
+        // The common p5 path-composition case uses no extra transform.
+        // A transformed addPath is still replayed instead of disappearing;
+        // its surrounding drawing-context transform remains intact.
+        replayCommands(command[1]);
+        continue;
+      }
+      const fn = target[name];
+      if (typeof fn === 'function') fn.apply(target, command[1]);
+    }
+  };
+  replayCommands(commands);
+  return true;
+}
+
 // Style properties whose latest value MUST be preserved across trim
 // boundaries. Without this, sketches that set fillStyle once (and rely on
 // p5's _setFill cache to skip subsequent sets) would have their only
@@ -189,6 +290,10 @@ function makeRecorder(realCtx) {
     proxy: null,
     ops,
     maxFrames: DEFAULT_MAX_FRAMES,
+    paused: false,
+    // null = inherit from window.p5ExportConfig.svgTextOutlines; set via
+    // fn.setSVGTextMode(). When true, saveSVG converts text to vector paths.
+    textOutline: null,
     clear() {
       ops.length = 0;
       frameStarts.length = 1;
@@ -248,6 +353,11 @@ function makeRecorder(realCtx) {
     try { grad.__p5ExportGradId = id; } catch (_) { /* sealed object — fine */ }
     return new Proxy(grad, {
       get(t, p) {
+        // Escape hatch so the recorder can recover the genuine
+        // CanvasGradient — the native `fillStyle`/`strokeStyle` setters
+        // reject a Proxy (it fails their internal brand check), which
+        // would silently drop every gradient fill.
+        if (p === '__p5ExportRealGrad') return t;
         if (p === 'addColorStop' && typeof t[p] === 'function') {
           return function (offset, color) {
             meta.stops.push({ offset, color });
@@ -265,7 +375,15 @@ function makeRecorder(realCtx) {
       const v = target[prop];
       if (typeof v === 'function') {
         return function (...args) {
-          ops.push([0, prop, args]);
+          // `rec.paused` is set while the exporter itself drives the live
+          // context (e.g. font.textToPaths() measures text via the
+          // renderer's drawingContext). Those calls must hit the real ctx
+          // but must NOT be logged, or the op stream would grow on every
+          // export and replay duplicate measurement noise.
+          if (!rec.paused) {
+            const recordedArgs = args.map(arg => serializePath2D(arg) || arg);
+            ops.push([0, prop, recordedArgs]);
+          }
           const result = v.apply(target, args);
           if (GRADIENT_FACTORIES.has(prop)) {
             return wrapGradient(result, prop, args);
@@ -281,11 +399,14 @@ function makeRecorder(realCtx) {
       // <linearGradient>/<radialGradient> in defs.
       if ((prop === 'fillStyle' || prop === 'strokeStyle') && value && typeof value === 'object') {
         const id = value.__p5ExportGradId;
-        ops.push([1, prop, id ? { __p5ExportGradId: id } : value]);
+        if (!rec.paused) ops.push([1, prop, id ? { __p5ExportGradId: id } : value]);
+        // Assign the genuine gradient (unwrapped from our recording
+        // Proxy) — the native setter rejects the Proxy itself.
+        target[prop] = value.__p5ExportRealGrad || value;
       } else {
-        ops.push([1, prop, value]);
+        if (!rec.paused) ops.push([1, prop, value]);
+        target[prop] = value;
       }
-      target[prop] = value;
       return true;
     }
   });
@@ -400,8 +521,99 @@ function findLastOpaqueClear(ops, logicalW, logicalH) {
   return lastClearIdx;
 }
 
-function replayToSVG(p) {
+/**
+ * Decide whether text should be exported as vector outlines for this call.
+ * Precedence: explicit `opts.outlineText` > recorder mode (set via
+ * `setSVGTextMode`) > global `window.p5ExportConfig.svgTextOutlines` >
+ * default.
+ *
+ * Default is `true`: loaded fonts otherwise drop out of the SVG entirely
+ * (p5 draws them in a way canvas2svg can't capture), so outlines are the
+ * safe default. Opt back into editable <text> with `{ outlineText: false }`,
+ * `setSVGTextMode('text')`, or `window.p5ExportConfig.svgTextOutlines = false`.
+ */
+function resolveTextOutline(p, opts) {
+  if (opts && typeof opts.outlineText === 'boolean') return opts.outlineText;
+  const rec = p._p5ExportSVGRecorder;
+  if (rec && typeof rec.textOutline === 'boolean') return rec.textOutline;
+  const cfg = (typeof window !== 'undefined' && window.p5ExportConfig) || {};
+  if (typeof cfg.svgTextOutlines === 'boolean') return cfg.svgTextOutlines;
+  return true;
+}
+
+/**
+ * Convert one recorded `text()` call into glyph outline paths on the c2s
+ * recorder. Uses p5 2.0's `font.textToPaths()`, which re-derives alignment
+ * from the renderer's live text state — so we temporarily restore the state
+ * captured at draw time (wrapped in push()/pop() to leave the user's live
+ * state untouched), then replay the returned [type, ...coords] commands
+ * through canvas2svg's own path API. Going through c2s (rather than building
+ * the <path> by hand) means the current transform group and our 8-digit-hex
+ * fill normalization both apply for free.
+ *
+ * Returns true if outlines were emitted (caller should then skip the
+ * bracketed fillText), false to fall back to the normal <text> path
+ * (system fonts with no outline data, or any failure).
+ */
+function emitTextOutline(c2s, p, meta, rec) {
+  const font = meta && meta.font;
+  if (!font || typeof font.textToPaths !== 'function' || !font.data) return false;
+  const r = p._renderer;
+  if (!r) return false;
+
+  let cmds;
+  const wasPaused = rec.paused;
+  rec.paused = true;
+  try {
+    r.push();
+    try {
+      if (meta.textSize    != null) r.states.textSize    = meta.textSize;
+      if (meta.textAlign   != null) r.states.textAlign   = meta.textAlign;
+      if (meta.textBaseline!= null) r.states.textBaseline= meta.textBaseline;
+      if (meta.textLeading != null) r.states.textLeading = meta.textLeading;
+      if (meta.rectMode    != null) r.states.rectMode    = meta.rectMode;
+      cmds = font.textToPaths(meta.str, meta.x, meta.y, meta.w, meta.h);
+    } finally {
+      r.pop();
+    }
+  } catch (_) {
+    return false;
+  } finally {
+    rec.paused = wasPaused;
+  }
+  if (!cmds || !cmds.length) return true; // empty string — handled, nothing to draw
+
+  // save()/restore() so our fill/stroke style changes don't leak into the
+  // ops that follow this text run (we skip p5's own push/pop in outline mode).
+  c2s.save();
+  c2s.beginPath();
+  for (let i = 0; i < cmds.length; i++) {
+    const c = cmds[i];
+    switch (c[0]) {
+      case 'M': c2s.moveTo(c[1], c[2]); break;
+      case 'L': c2s.lineTo(c[1], c[2]); break;
+      case 'C': c2s.bezierCurveTo(c[1], c[2], c[3], c[4], c[5], c[6]); break;
+      case 'Q': c2s.quadraticCurveTo(c[1], c[2], c[3], c[4]); break;
+      case 'Z': c2s.closePath(); break;
+      default: break;
+    }
+  }
+  if (meta.fill) {
+    c2s.fillStyle = normalizeColorForC2S(meta.fill);
+    c2s.fill();
+  }
+  if (meta.hasStroke && meta.stroke) {
+    c2s.strokeStyle = normalizeColorForC2S(meta.stroke);
+    if (meta.strokeWeight != null) c2s.lineWidth = meta.strokeWeight;
+    c2s.stroke();
+  }
+  c2s.restore();
+  return true;
+}
+
+function replayToSVG(p, opts = {}) {
   patchC2S();
+  const outlineText = !!opts.outlineText;
   const rec = p._p5ExportSVGRecorder;
   const w = p.width || 100;
   const h = p.height || 100;
@@ -666,9 +878,27 @@ function replayToSVG(p) {
     } catch (_) { /* CORS-tainted or OOM */ }
   };
   let inRasterRegion = false;
+  // When outlining text, we emit glyph paths at `textStart` and then skip
+  // the bracketed fillText/strokeText (and the font/fill SET ops p5 wrote
+  // for them) until `textEnd`, so we don't get both outlines AND a <text>.
+  let skipText = false;
 
   for (let i = startIdx; i < ops.length; i++) {
     const op = ops[i];
+
+    // Text-run markers (from the wrapped text() — see attachSVGExport).
+    if (op[0] === 5) {
+      if (op[1] === 'textStart') {
+        // Only skip the bracketed draw ops if we actually emitted outlines;
+        // otherwise (outline mode off, or a system font with no outline
+        // data) fall through so the normal <text> path runs.
+        skipText = outlineText ? emitTextOutline(c2s, p, op[2], rec) : false;
+      } else if (op[1] === 'textEnd') {
+        skipText = false;
+      }
+      continue;
+    }
+    if (skipText) continue;
 
     // Raster-region markers.
     if (op[0] === 2) {
@@ -724,6 +954,16 @@ function replayToSVG(p) {
             // and we set up its matrix to mirror p5's actual rendering.
             target.setTransform(a[0], a[1], a[2], a[3], a[4], a[5]);
           }
+        } else if (
+          (op[1] === 'fill' || op[1] === 'stroke' || op[1] === 'clip') &&
+          op[2] && op[2][0] && op[2][0].__p5ExportPath2D
+        ) {
+          // p5 2.3 passes a native Path2D to fill/stroke. Rebuild that path
+          // on the destination and invoke the operation without the opaque
+          // native object (preserving an optional fill-rule argument).
+          replayPath2D(target, op[2][0]);
+          const f = target[op[1]];
+          if (typeof f === 'function') f.apply(target, op[2].slice(1));
         } else {
           const f = target[op[1]];
           if (typeof f === 'function') f.apply(target, op[2]);
@@ -803,6 +1043,11 @@ function rasterSVG(canvas) {
 }
 
 export function attachSVGExport(p5, fn, lifecycles) {
+  // Must run before the user's first draw call. p5 2.3 constructs native
+  // Path2D objects internally, and their commands are unrecoverable after
+  // the fact unless we observe them as they are built.
+  patchPath2DRecording();
+
   /**
    * Save the current sketch as a true vector SVG, with all accumulated
    * draw history replayed onto canvas2svg.
@@ -863,6 +1108,7 @@ export function attachSVGExport(p5, fn, lifecycles) {
           else if (op[1] === 'endRaster') inRaster = false;
           continue;
         }
+        if (op[0] === 5) continue; // text-run markers aren't draw ops
         if (!inRaster) vectorOpCount++;
       }
     }
@@ -906,16 +1152,39 @@ export function attachSVGExport(p5, fn, lifecycles) {
       }
       markup = rasterSVG(canvas);
     } else {
-      markup = replayToSVG(this);
+      markup = replayToSVG(this, { outlineText: resolveTextOutline(this, opts) });
     }
     const blob = new Blob([markup], { type: 'image/svg+xml' });
     downloadBlob(blob, filename ? ensureExt(filename, 'svg') : defaultFilename('svg'));
     return blob;
   };
 
-  /** Return the current SVG markup as a string (no download). */
-  fn.getSVG = function () {
-    return this._p5ExportSVGRecorder ? replayToSVG(this) : '';
+  /**
+   * Return the current SVG markup as a string (no download).
+   * @param {{outlineText?: boolean}} [opts]
+   */
+  fn.getSVG = function (opts = {}) {
+    return this._p5ExportSVGRecorder
+      ? replayToSVG(this, { outlineText: resolveTextOutline(this, opts) })
+      : '';
+  };
+
+  /**
+   * Choose how `text()` is exported to SVG:
+   *   - 'outline' — convert glyphs to vector <path> outlines. Works for
+   *     fonts loaded via loadFont() (system fonts have no outline data and
+   *     fall back to <text>). Universal: renders identically everywhere,
+   *     no font files needed, but the text is no longer editable as text.
+   *   - 'text'    — emit editable <text> with font-family (default). The
+   *     font must be present wherever the SVG is opened, or it falls back.
+   *
+   * Overridden per-call by `saveSVG(name, { outlineText: true/false })`.
+   * @param {'outline'|'text'} mode
+   */
+  fn.setSVGTextMode = function (mode) {
+    if (this._p5ExportSVGRecorder) {
+      this._p5ExportSVGRecorder.textOutline = mode === 'outline';
+    }
   };
 
   /**
@@ -995,6 +1264,51 @@ export function attachSVGExport(p5, fn, lifecycles) {
       this._p5ExportSVGRecorder = null;
       installRecorder(this);
       try { wrapPatternPlugin(p5, this); } catch (_) { /* p5.pattern not loaded; fine */ }
+      return result;
+    };
+  }
+
+  // Wrap text() so each call is bracketed in the op log with the state the
+  // SVG exporter needs to reconstruct glyph outlines on demand (the actual
+  // font object, size, alignment, and resolved fill/stroke). The inner
+  // fillText/strokeText still record normally for the default <text> path;
+  // in outline mode the replay emits paths and skips that bracket instead.
+  // Capturing only references + a few numbers here keeps recording cheap —
+  // the (relatively expensive) glyph tessellation happens lazily at export.
+  const origText = fn.text;
+  if (typeof origText === 'function') {
+    fn.text = function (str, x, y, w, h) {
+      const rec = this._p5ExportSVGRecorder;
+      const r = this._renderer;
+      if (!rec || !r || !r.states) return origText.apply(this, arguments);
+
+      const s = r.states;
+      // p5 2.0 stores textFont as a wrapper `{ font, family, size }`; the
+      // actual p5.Font (or a plain family string) lives on `.font`.
+      const fontObj = s.textFont && s.textFont.font;
+      const meta = {
+        str, x, y, w, h,
+        font: fontObj,                    // p5.Font (outlineable) or a string
+        textSize: s.textSize,
+        textAlign: s.textAlign,
+        textBaseline: s.textBaseline,
+        textLeading: s.textLeading,
+        rectMode: s.rectMode,
+        strokeWeight: s.strokeWeight,
+        hasStroke: !!(s.strokeColor && s.strokeSet),
+        fill: null,
+        stroke: null
+      };
+      rec.ops.push([5, 'textStart', meta]);
+      let result;
+      try {
+        result = origText.apply(this, arguments);
+        // Read the colors p5 actually applied to the context for this draw.
+        meta.fill = this.drawingContext.fillStyle;
+        if (meta.hasStroke) meta.stroke = this.drawingContext.strokeStyle;
+      } finally {
+        rec.ops.push([5, 'textEnd']);
+      }
       return result;
     };
   }

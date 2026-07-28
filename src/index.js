@@ -102,8 +102,45 @@ function registerP5OneX(p5Ctor) {
   reg('afterSetup',  lifecycles.postsetup);
   reg('pre',         lifecycles.predraw);
   reg('post',        lifecycles.postdraw);
+  // The `afterSetup` registration above only reaches a p5 instance that is
+  // constructed AFTER this point — p5 1.x snapshots `_registeredMethods`
+  // from the prototype at construction time. When our <script> loads after
+  // p5 has already instantiated its global sketch (the common case for a
+  // drop-in include), that hook never fires and the GUI silently never
+  // mounts. Mount it directly onto the already-running instance instead.
+  scheduleP5OneXAutoGUI(p5Ctor);
   console.info('[p5.export] Registered against p5 1.x — vector SVG, image, GIF, video, PDF exports available. Use p5 2.0 for full feature parity.');
   return true;
+}
+
+/**
+ * Resilient GUI auto-mount for the p5 1.x path. Polls for the running
+ * global instance (`p5.instance`, set by p5 1.x in global mode) and mounts
+ * the panel once setup has completed — covering the case where the
+ * `afterSetup` lifecycle hook was registered too late to reach the
+ * already-constructed instance. Idempotent with the lifecycle path:
+ * `createExportGUI()` returns the existing panel if one is already up.
+ */
+function scheduleP5OneXAutoGUI(p5Ctor) {
+  if (typeof window === 'undefined') return;
+  const start = Date.now();
+  const id = setInterval(() => {
+    // Opt-out, same flag the lifecycle path honors.
+    const cfg = window.p5ExportConfig || {};
+    if (cfg.autoGUI === false) { clearInterval(id); return; }
+    const inst = p5Ctor && p5Ctor.instance;
+    // Already mounted (by the lifecycle hook or a prior tick) — done.
+    if (inst && inst._p5ExportPanel) { clearInterval(id); return; }
+    // Wait until the sketch's setup() has finished so the canvas exists.
+    if (inst && inst._setupDone && typeof inst.createExportGUI === 'function') {
+      inst.createExportGUI();
+      clearInterval(id);
+      return;
+    }
+    // Give up quietly after 30s (e.g. instance-mode sketch with no global
+    // instance, or a sketch that never finishes setup).
+    if (Date.now() - start > 30000) clearInterval(id);
+  }, 150);
 }
 
 /**
@@ -151,6 +188,43 @@ function tryAutoRegister() {
   return registerP5OneX(window.p5);
 }
 
+/**
+ * Best-effort auto-register for bundler / ESM usage.
+ *
+ * p5 2.x's ESM build never assigns `window.p5` (it only exports the
+ * constructor and binds sketch methods to the window), so the
+ * `window.p5` polling above can never see it under a bundler. As a
+ * fallback we dynamically `import('p5')` — in a bundler this resolves to
+ * the user's installed p5 (the same module instance, so no double
+ * init), letting `import '@munusshih/p5.export'` auto-register without
+ * the user wiring up `register()` by hand.
+ *
+ * This is safe under `<script>` usage too: it only runs when `window.p5`
+ * never appears, and any resolution failure (p5 not installed, not a
+ * module context) is swallowed. p5 2.x defers global instantiation
+ * behind an async translator promise, so this import resolves and
+ * registers well before the sketch is constructed. For guaranteed
+ * ordering in a bundler, prefer the explicit `register(p5)` form.
+ */
+function tryModuleAutoRegister() {
+  if (typeof window === 'undefined') return;
+  if (window.__p5ExportModuleTried) return;
+  window.__p5ExportModuleTried = true;
+  import(/* @vite-ignore */ 'p5')
+    .then((mod) => {
+      const p5Ctor = (mod && (mod.default || mod.p5)) || mod;
+      if (!p5Ctor || (typeof p5Ctor !== 'function' && !p5Ctor.prototype)) return;
+      // Don't double-register if a <script>-based path already handled it.
+      if (p5Ctor.__p5ExportAutoRegistered) return;
+      if (p5Ctor.prototype && p5Ctor.prototype.__p5ExportInstalled) return;
+      register(p5Ctor);
+      p5Ctor.__p5ExportAutoRegistered = true;
+    })
+    .catch(() => {
+      /* p5 not resolvable as a module — fine, this path is opt-in. */
+    });
+}
+
 if (typeof window !== 'undefined') {
   if (!tryAutoRegister()) {
     // p5 not on window yet — poll briefly to catch its definition. Most
@@ -163,6 +237,8 @@ if (typeof window !== 'undefined') {
     // p5 2.0 dispatches `p5Ready` just before instantiation; catch the
     // last possible moment to be on the prototype.
     window.addEventListener('p5Ready', tryAutoRegister, { once: true });
+    // Bundler / ESM path where window.p5 will never appear.
+    tryModuleAutoRegister();
   }
 }
 
