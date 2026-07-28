@@ -91,17 +91,36 @@ try {
     typeof window.getSVG === 'function'
   ));
 
-  const path2DResult = await path2DPage.evaluate(() => {
+  const path2DResult = await path2DPage.evaluate(async () => {
     const svg = window.getSVG();
     const doc = new DOMParser().parseFromString(svg, 'image/svg+xml');
     const paths = [...doc.querySelectorAll('path[d]')];
+    const centerDot = paths.at(-1);
+    const image = new Image();
+    const imageURL = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
+    image.src = imageURL;
+    await image.decode();
+    const rendered = document.createElement('canvas');
+    rendered.width = 400;
+    rendered.height = 400;
+    const renderedContext = rendered.getContext('2d');
+    renderedContext.drawImage(image, 0, 0);
+    const centerPixel = [...renderedContext.getImageData(200, 200, 1, 1).data];
+    URL.revokeObjectURL(imageURL);
     return {
       version: window.p5.VERSION,
       pathCount: paths.length,
       parserError: doc.querySelector('parsererror')?.textContent || '',
       allHaveGeometry: paths.every(path => path.getAttribute('d').trim().length > 0),
       hasStroke: paths.some(path => path.getAttribute('stroke') !== 'none'),
-      hasFill: paths.some(path => path.getAttribute('fill') !== 'none')
+      hasFill: paths.some(path => path.getAttribute('fill') !== 'none'),
+      centerDot: centerDot && {
+        d: centerDot.getAttribute('d'),
+        arcCount: (centerDot.getAttribute('d').match(/\bA\b/g) || []).length,
+        fill: centerDot.getAttribute('fill'),
+        stroke: centerDot.getAttribute('stroke')
+      },
+      centerPixel
     };
   });
 
@@ -112,6 +131,19 @@ try {
   }
   if (!path2DResult.allHaveGeometry || !path2DResult.hasStroke || !path2DResult.hasFill) {
     throw new Error(`Incomplete Path2D SVG geometry: ${JSON.stringify(path2DResult)}`);
+  }
+  if (
+    !path2DResult.centerDot ||
+    path2DResult.centerDot.arcCount !== 2 ||
+    path2DResult.centerDot.fill === 'none' ||
+    path2DResult.centerDot.stroke !== 'none' ||
+    path2DResult.centerPixel[0] > 50 ||
+    path2DResult.centerPixel[3] !== 255
+  ) {
+    throw new Error(`Center dot is not visibly filled: ${JSON.stringify({
+      path: path2DResult.centerDot,
+      pixel: path2DResult.centerPixel
+    })}`);
   }
 
   // Exercise the original recorder path independently. This is how p5
@@ -172,7 +204,7 @@ try {
     throw new Error(`Incomplete classic Canvas2D SVG geometry: ${JSON.stringify(canvas2DResult)}`);
   }
 
-  console.log(`PASS p5 ${path2DResult.version} Path2D: exported 36 rings + 1 center dot as 37 SVG paths`);
+  console.log(`PASS p5 ${path2DResult.version} Path2D: exported 36 rings + 1 visible center dot as 37 SVG paths`);
   console.log('PASS classic Canvas2D: exported ellipse as 1 SVG path');
 } finally {
   if (browser) await browser.close();

@@ -63,25 +63,40 @@ function patchC2S() {
     if (startAngle === endAngle) return;
     rotation = rotation || 0;
     const TAU = Math.PI * 2;
+    const fullEllipse = Math.abs(endAngle - startAngle) >= TAU - 1e-10;
     startAngle = startAngle % TAU;
     endAngle = endAngle % TAU;
-    if (startAngle === endAngle) {
-      endAngle = ((endAngle + TAU) - 0.001 * (ccw ? -1 : 1)) % TAU;
-    }
     const cosR = Math.cos(rotation), sinR = Math.sin(rotation);
     const toCanvas = (a) => {
       const lx = rx * Math.cos(a), ly = ry * Math.sin(a);
       return { x: x + lx * cosR - ly * sinR, y: y + lx * sinR + ly * cosR };
     };
     const start = toCanvas(startAngle);
-    const end = toCanvas(endAngle);
-    let diff = endAngle - startAngle;
-    if (diff < 0) diff += TAU;
     const sweepFlag = ccw ? 0 : 1;
-    const largeArcFlag = ccw ? (diff > Math.PI ? 0 : 1) : (diff > Math.PI ? 1 : 0);
     const rotDeg = rotation * 180 / Math.PI;
 
     this.lineTo(start.x, start.y);
+
+    if (fullEllipse) {
+      // SVG cannot represent a complete ellipse with one arc whose start
+      // and end points are equal. canvas2svg used a single 359.94° arc as a
+      // workaround; browsers tolerate it, but some editors drop its fill.
+      // Two exact 180° arcs are portable and form a genuinely closed loop.
+      const mid = toCanvas(startAngle + (ccw ? -Math.PI : Math.PI));
+      this.__addPathCommand(
+        'A ' + rx + ' ' + ry + ' ' + rotDeg + ' 0 ' + sweepFlag + ' ' + mid.x + ' ' + mid.y
+      );
+      this.__addPathCommand(
+        'A ' + rx + ' ' + ry + ' ' + rotDeg + ' 0 ' + sweepFlag + ' ' + start.x + ' ' + start.y
+      );
+      this.__currentPosition = { x: start.x, y: start.y };
+      return;
+    }
+
+    const end = toCanvas(endAngle);
+    let diff = endAngle - startAngle;
+    if (diff < 0) diff += TAU;
+    const largeArcFlag = ccw ? (diff > Math.PI ? 0 : 1) : (diff > Math.PI ? 1 : 0);
     this.__addPathCommand(
       'A ' + rx + ' ' + ry + ' ' + rotDeg + ' ' + largeArcFlag + ' ' + sweepFlag + ' ' + end.x + ' ' + end.y
     );
