@@ -97,6 +97,10 @@ const PANEL_HTML = `
         <input class="p5export-input" type="number" min="0.5" step="0.5" value="3" data-el="videoDuration">
       </div>
       <div class="p5export-row">
+        <label>Scale</label>
+        <select class="p5export-select" data-el="videoScale"></select>
+      </div>
+      <div class="p5export-row">
         <label>Name</label>
         <input class="p5export-input" type="text" placeholder="filename" data-el="videoFilename">
       </div>
@@ -172,6 +176,7 @@ class ExportPanel {
     this.imageFormat.innerHTML  = optionsHTML(imageFormats);
     this.imageScale.innerHTML   = optionsHTML(SCALE_OPTIONS);
     this.videoFormat.innerHTML  = optionsHTML(VIDEO_FORMATS);
+    this.videoScale.innerHTML   = optionsHTML(SCALE_OPTIONS);
 
     if (this.opts.filename) {
       this.imageFilename.value = this.opts.filename;
@@ -261,8 +266,9 @@ class ExportPanel {
 
   _startRecording() {
     const duration = Number(this.videoDuration.value) || undefined;
+    const scale = Number(this.videoScale.value) || 1;
     try {
-      this.buffer = this.p.createVideoBuffer({ duration, fps: 30, scale: 1 });
+      this.buffer = this.p.createVideoBuffer({ duration, scale });
     } catch (err) {
       console.error(err);
       this._setStatus(this.recordedStatus, `Error: ${err.message}`, 'error');
@@ -336,6 +342,7 @@ class ExportPanel {
 
     this.videoFormat.disabled   = formLocked;
     this.videoDuration.disabled = formLocked;
+    this.videoScale.disabled    = formLocked;
     this.videoFilename.disabled = formLocked;
 
     this.previewWrap.toggleAttribute('hidden', !hasRecording);

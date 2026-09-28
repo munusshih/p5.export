@@ -3,6 +3,7 @@ import { getCanvas } from '../utils/canvas.js';
 import { VideoBuffer } from '../recording/buffer.js';
 import { encodeGIF, encodeVideo } from '../recording/encoders.js';
 import { encodeAnimatedWebP } from '../recording/webp.js';
+import { applyRecordingScale, resolveBufferFps } from '../recording/config.js';
 
 const CANDIDATES = {
   webm: ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'],
@@ -147,7 +148,7 @@ export function attachVideoRecorder(p5, fn, lifecycles) {
    * restored when the buffer stops (manually or via the duration cap).
    *
    * @param {object} [opts]
-   * @param {number} [opts.fps=30]
+   * @param {number} [opts.fps]   defaults to the sketch's target frame rate
    * @param {number} [opts.duration]
    * @param {number} [opts.maxFrames]
    * @param {number} [opts.scale]   pixelDensity to render the recording at
@@ -163,27 +164,17 @@ export function attachVideoRecorder(p5, fn, lifecycles) {
     // Bump pixelDensity BEFORE constructing the buffer so it reads the
     // resized canvas's width/height for its frame allocations.
     const p = this;
-    const scale = opts.scale;
-    const origPD = typeof p.pixelDensity === 'function' ? p.pixelDensity() : 1;
-    const needsScale = scale && scale > 0 && scale !== origPD;
-    if (needsScale) {
-      p.pixelDensity(scale);
-      if (typeof p.redraw === 'function') p.redraw();
-    }
+    const fps = resolveBufferFps(p, opts.fps);
+    const restorePixelDensity = applyRecordingScale(p, opts.scale);
 
-    const buf = new VideoBuffer({ canvas, ...opts });
+    const buf = new VideoBuffer({ canvas, ...opts, fps });
 
     // Wrap stop() so pixelDensity is restored whichever way the recording
     // ends — manual stop, auto-stop on duration, or hitting maxFrames.
     const origStop = buf.stop.bind(buf);
-    let restored = !needsScale;
     buf.stop = function () {
       origStop();
-      if (!restored) {
-        restored = true;
-        p.pixelDensity(origPD);
-        if (typeof p.redraw === 'function') p.redraw();
-      }
+      restorePixelDensity();
     };
 
     buf.start();

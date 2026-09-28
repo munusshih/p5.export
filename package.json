@@ -23,6 +23,7 @@
     "preview": "vite preview",
     "test:sketches": "node scripts/compare-sketches.mjs",
     "test:svg-path2d": "npm run build && node scripts/test-svg-path2d.mjs",
+    "test:video-config": "node scripts/test-video-config.mjs",
     "test:webp": "node scripts/test-webp.mjs",
     "prepublishOnly": "npm run build"
   },

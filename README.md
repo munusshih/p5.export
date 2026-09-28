@@ -125,7 +125,13 @@ function setup() {
 ### Video (record once, export to multiple formats)
 
 ```js
-const buffer = createVideoBuffer({ duration: 3, fps: 30 });   // starts immediately
+// Starts immediately. By default, export timing follows the rate set by
+// frameRate(), so a frameRate(1) sketch remains one frame per second.
+const buffer = createVideoBuffer({ duration: 3 });
+
+// Record a sharper 2× render. Set fps only when you intentionally want to
+// override the sketch's target frame rate.
+const hiResBuffer = createVideoBuffer({ duration: 3, scale: 2, fps: 30 });
 
 // later, after the buffer auto-stops or you call `stopVideoBuffer()`:
 await exportVideoBuffer(buffer, { format: 'mp4',  filename: 'clip' });
@@ -134,7 +140,7 @@ await exportVideoBuffer(buffer, { format: 'webp', filename: 'clip' });  // anima
 await exportVideoBuffer(buffer, { format: 'gif',  filename: 'clip' });
 ```
 
-Frames are captured in real RGBA at the canvas's native resolution. `exportVideoBuffer()` is re-callable on the same buffer — no re-recording — so users can pick the format they want from the GUI without losing the take.
+Frames are captured in real RGBA at the sketch's target frame rate. Set `scale` from 1–4 to render the recording at that pixel density instead of enlarging the encoded pixels afterward. `exportVideoBuffer()` is re-callable on the same buffer — no re-recording — so users can pick the format they want from the GUI without losing the take.
 
 You can also do a one-shot `recordVideo({ format: 'mp4', duration: 3, filename: 'clip' })` if you don't need the multi-format buffer.
 
@@ -161,7 +167,7 @@ createExportGUI({ title: 'my sketch', filename: 'artwork', collapsed: false });
 removeExportGUI();
 ```
 
-Drag from the header to move it. The two tabs (Image / Video) share the same compact form. The Video tab shows a low-res preview with a scrubbable timeline before you commit to encoding.
+Drag from the header to move it. The two tabs (Image / Video) share the same compact form. The Video tab includes a 1×–4× recording scale and shows a low-res preview with a scrubbable timeline before you commit to encoding.
 
 ## Browser support
 
