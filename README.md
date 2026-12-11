@@ -77,18 +77,28 @@ savePNG('big', { scale: 4 })
 
 ```js
 saveSVG('artwork')
-saveSVG('artwork', { forceVector: true })    // skip raster-fallback threshold
-saveSVG('artwork', { raster: true })         // embed canvas PNG inside an SVG
-saveSVG('artwork', { silent: true })         // skip the fallback confirm dialog
-saveSVG('artwork', { outlineText: false })   // keep text() as editable <text> (default is outlined)
 
 savePDF('artwork')
 savePDF('artwork', { scale: 2 })
 ```
 
-`saveSVG()` records every Canvas2D draw call as the sketch runs and replays them onto an SVG context. Trails, fade rects, blend modes, gradients (linear / radial — emitted as native SVG gradients), and `drawingContext.setLineDash` all survive. WebGL renderers can only be embedded as a single raster `<image>`; the function prompts before doing so unless `{ silent: true }` or `{ raster: true }` is passed.
+On **p5.js 2.4+**, `saveSVG()` uses [p5's native SVG export](https://p5js.org/reference/p5/saveSVG/). It captures the next complete `draw()` frame, rather than accumulated canvas history. Paused sketches are redrawn once to complete the export. The GUI uses the same native export automatically. Native SVG support is experimental and follows p5's supported drawing features.
 
-#### Text and fonts
+Native shape exports work too:
+
+```js
+const artwork = buildShape(() => {
+  circle(100, 100, 80);
+});
+saveSVG(artwork, 'artwork.svg'); // export immediately
+const markup = getSVG(artwork); // SVG string without downloading
+```
+
+`getSVG()` requires a recorded shape on p5.js 2.4+. On older p5 versions, the addon retains its Canvas2D replay exporter, including `getSVG()` without arguments. The legacy options and controls below apply only to that fallback.
+
+The legacy exporter records Canvas2D drawing calls, including trails, gradients, and line dashes. WebGL uses raster-in-SVG and prompts before exporting unless `{ silent: true }` or `{ raster: true }` is passed. Use `{ forceVector: true }` to skip the legacy size threshold.
+
+#### Legacy text and fonts (p5.js before 2.4)
 
 By default `text()` is exported as **vector glyph outlines**, which render identically everywhere with no fonts installed. This is the default because fonts loaded via `loadFont()` are drawn by p5 in a way `canvas2svg` can't capture as `<text>` — they'd otherwise drop out of the SVG entirely. Outlining works for fonts loaded from an uncompressed `.ttf`/`.otf` (p5 can't read glyph data from `.woff2`); system/string fonts have no outline data and fall back to `<text>`.
 
@@ -104,7 +114,7 @@ In the export GUI, pick **SVG (vector)**; **Outline (vector)** is ticked by defa
 
 For dense sketches whose vector replay would balloon past 2 million ops, the export falls back to raster-in-SVG and asks the user to confirm. To force vector regardless of size, pass `{ forceVector: true }`.
 
-#### Hybrid SVG
+#### Legacy hybrid SVG (p5.js before 2.4)
 
 Mark expensive sections of your draw so they get rasterised inside the otherwise-vector SVG:
 
@@ -174,7 +184,7 @@ Drag from the header to move it. The two tabs (Image / Video) share the same com
 | Feature | Chrome | Firefox | Safari |
 |---|---|---|---|
 | PNG / JPG / WebP image | ✓ | ✓ | ✓ (WebP 16+) |
-| SVG (vector replay) | ✓ | ✓ | ✓ |
+| SVG (native on p5.js 2.4+, replay on older versions) | ✓ | ✓ | ✓ |
 | PDF | ✓ | ✓ | ✓ |
 | GIF | ✓ | ✓ | ✓ |
 | Animated WebP | ✓ | ✓ | ✓ (16+) |
@@ -189,7 +199,7 @@ MP4 falls back to WebM automatically if the browser's `MediaRecorder` can't enco
 - **p5 1.x**: image, GIF, WebM/MP4, PDF, SVG, and the GUI all work. The SVG path uses a getter-based rebind on the prototype globals so `p5.pattern` and similar 1.x add-ons keep working through the recorder.
 - **STL/OBJ** require a `p5.Geometry`, which only exists in p5 2.x's WEBGL renderer.
 - The GUI's status row uses the `hidden` attribute, so empty messages take no vertical space.
-- The vector SVG recorder caps at 60 frames of draw history by default. Override with `setSVGRecordingFrames(n)` (use `Infinity` to keep everything; expect memory growth on long-running sketches).
+- On p5.js before 2.4, the vector SVG recorder caps at 60 frames of draw history by default. Override with `setSVGRecordingFrames(n)` (use `Infinity` to keep everything; expect memory growth on long-running sketches). Native SVG export captures a single frame.
 
 ## Develop
 

@@ -25,7 +25,8 @@
     "test:svg-path2d": "npm run build && node scripts/test-svg-path2d.mjs",
     "test:video-config": "node scripts/test-video-config.mjs",
     "test:webp": "node scripts/test-webp.mjs",
-    "prepublishOnly": "npm run build"
+    "prepublishOnly": "npm run build",
+    "test:svg-native": "npm run build && node scripts/test-svg-native.mjs"
   },
   "keywords": [
     "p5",

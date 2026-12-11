@@ -226,7 +226,7 @@ class ExportPanel {
     this.imageScale.disabled = !enabled;
     this.imageScaleRow.style.opacity = enabled ? '' : '0.45';
     // The "outline text" toggle only makes sense for SVG.
-    if (this.svgOutlineRow) this.svgOutlineRow.toggleAttribute('hidden', fmt !== 'svg');
+    if (this.svgOutlineRow) this.svgOutlineRow.toggleAttribute('hidden', fmt !== 'svg' || this.p.hasNativeSVG());
   }
 
   async _saveImage() {
@@ -240,7 +240,7 @@ class ExportPanel {
       if (fmt === 'png')       await this.p.savePNG(name, opts);
       else if (fmt === 'jpg')  await this.p.saveJPG(name, opts);
       else if (fmt === 'webp') await this.p.saveWebP(name, opts);
-      else if (fmt === 'svg')  this.p.saveSVG(name, { outlineText: !!(this.svgOutline && this.svgOutline.checked) });
+      else if (fmt === 'svg')  await this.p.saveSVG(name, { outlineText: !!(this.svgOutline && this.svgOutline.checked) });
       else if (fmt === 'pdf')  await this.p.savePDF(name, opts);
       else if (fmt === 'stl' || fmt === 'obj') {
         this._setStatus(this.imageStatus,
@@ -248,7 +248,7 @@ class ExportPanel {
           'error');
         return;
       }
-      this._setStatus(this.imageStatus, `Saved ${tag}.`, '', 2000);
+      this._setStatus(this.imageStatus, fmt === 'svg' && this.p.hasNativeSVG() ? 'SVG export queued for the next frame.' : `Saved ${tag}.`, '', 2000);
     } catch (err) {
       console.error(err);
       this._setStatus(this.imageStatus, `Error: ${err.message}`, 'error');

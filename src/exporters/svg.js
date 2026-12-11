@@ -1058,23 +1058,39 @@ function rasterSVG(canvas) {
 }
 
 export function attachSVGExport(p5, fn, lifecycles) {
+  // p5 2.4+ owns these names too. Keep its implementations so recorded
+  // ShapeCollections and deferred frame capture remain available.
+  const nativeSaveSVG = fn.saveSVG;
+  const nativeGetSVG = fn.getSVG;
+  const isShape = value => value && typeof value.toSVGElement === 'function';
+  fn.hasNativeSVG = function () {
+    return typeof nativeSaveSVG === 'function' && typeof nativeGetSVG === 'function';
+  };
   // Must run before the user's first draw call. p5 2.3 constructs native
   // Path2D objects internally, and their commands are unrecoverable after
   // the fact unless we observe them as they are built.
   patchPath2DRecording();
 
   /**
-   * Save the current sketch as a true vector SVG, with all accumulated
-   * draw history replayed onto canvas2svg.
+   * Use p5's native next-frame/ShapeCollection export when available.
+   * Older p5 versions replay accumulated draw history onto canvas2svg.
    *
-   * For WebGL sketches (no recording is possible), or when explicitly
-   * requested via `{ raster: true }`, emit a valid `.svg` that embeds the
-   * canvas as a PNG `<image>`.
+   * The legacy fallback embeds a PNG for WebGL or `{ raster: true }`.
    *
-   * @param {string} [filename]
-   * @param {{raster?: boolean}} [opts]
+   * @param {string|object} [filename] Filename or native ShapeCollection.
+   * @param {object|string} [opts] Legacy options or native shape filename.
    */
   fn.saveSVG = function (filename, opts = {}) {
+    if (isShape(filename)) {
+      if (!this.hasNativeSVG()) throw new Error('[p5.export] Native SVG export requires p5.js 2.4+.');
+      return nativeSaveSVG.call(this, filename, typeof opts === 'string' ? opts : undefined);
+    }
+    if (this.hasNativeSVG()) {
+      nativeSaveSVG.call(this, filename ? ensureExt(filename, 'svg') : defaultFilename('svg'));
+      // Native export records the next draw, including for paused sketches.
+      if (!this.isLooping()) return this.redraw();
+      return;
+    }
     let markup;
     const canRecord = !!this._p5ExportSVGRecorder;
     // Vector replay of an extremely deep op log (e.g., pattern-fill
@@ -1175,10 +1191,18 @@ export function attachSVGExport(p5, fn, lifecycles) {
   };
 
   /**
-   * Return the current SVG markup as a string (no download).
-   * @param {{outlineText?: boolean}} [opts]
+   * Return SVG markup without downloading. Native p5 requires a recorded
+   * ShapeCollection; the legacy fallback accepts text-outline options.
+   * @param {object} [opts]
    */
   fn.getSVG = function (opts = {}) {
+    if (isShape(opts)) {
+      if (!this.hasNativeSVG()) throw new Error('[p5.export] Native SVG export requires p5.js 2.4+.');
+      return nativeGetSVG.call(this, opts);
+    }
+    if (this.hasNativeSVG()) {
+      throw new Error('[p5.export] getSVG(record) requires a p5.ShapeCollection. Use buildShape() to record drawing commands.');
+    }
     return this._p5ExportSVGRecorder
       ? replayToSVG(this, { outlineText: resolveTextOutline(this, opts) })
       : '';

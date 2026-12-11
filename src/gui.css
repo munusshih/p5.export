@@ -238,7 +238,8 @@
   background: #fff0f4;
   border-left-color: var(--p5export-pink);
 }
-.p5export-status[hidden] { display: none; }
+.p5export-status[hidden],
+.p5export-row[hidden] { display: none; }
 
 /* Video preview */
 .p5export-preview:not([hidden]) {
