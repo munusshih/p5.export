@@ -22,6 +22,7 @@ const IMAGE_FORMATS = [
 ];
 const WEBGL_FORMATS = [
   { value: 'stl', label: 'STL (3D)' },
+  { value: 'stl-binary', label: 'STL (binary 3D)' },
   { value: 'obj', label: 'OBJ (3D)' }
 ];
 const VIDEO_FORMATS = [
@@ -82,6 +83,7 @@ const PANEL_HTML = `
         <label>Name</label>
         <input class="p5export-input" type="text" placeholder="filename" data-el="imageFilename">
       </div>
+      <div class="p5export-status" data-el="geometryNote" hidden>Mesh only: materials, textures, lights, and camera effects are not included. For stateful sketches, use setExportGeometry().</div>
       <button class="p5export-btn" data-action="saveImage">Export</button>
       <div class="p5export-status" data-el="imageStatus" hidden></div>
     </div>
@@ -227,6 +229,7 @@ class ExportPanel {
     this.imageScaleRow.style.opacity = enabled ? '' : '0.45';
     // The "outline text" toggle only makes sense for SVG.
     if (this.svgOutlineRow) this.svgOutlineRow.toggleAttribute('hidden', fmt !== 'svg' || this.p.hasNativeSVG());
+    if (this.geometryNote) this.geometryNote.toggleAttribute('hidden', !['stl', 'stl-binary', 'obj'].includes(fmt));
   }
 
   async _saveImage() {
@@ -242,10 +245,9 @@ class ExportPanel {
       else if (fmt === 'webp') await this.p.saveWebP(name, opts);
       else if (fmt === 'svg')  await this.p.saveSVG(name, { outlineText: !!(this.svgOutline && this.svgOutline.checked) });
       else if (fmt === 'pdf')  await this.p.savePDF(name, opts);
-      else if (fmt === 'stl' || fmt === 'obj') {
-        this._setStatus(this.imageStatus,
-          `${fmt.toUpperCase()} needs a p5.Geometry — call saveSTL(myGeometry) from your sketch.`,
-          'error');
+      else if (fmt === 'stl' || fmt === 'stl-binary' || fmt === 'obj') {
+        const blob = fmt === 'obj' ? this.p.saveOBJ(name) : this.p.saveSTL(name, { binary: fmt === 'stl-binary' });
+        this._setStatus(this.imageStatus, `Saved ${fmt === 'obj' ? 'OBJ' : 'STL'}: ${blob.geometryInfo.triangles.toLocaleString()} triangles.`, '', 4000);
         return;
       }
       this._setStatus(this.imageStatus, fmt === 'svg' && this.p.hasNativeSVG() ? 'SVG export queued for the next frame.' : `Saved ${tag}.`, '', 2000);

@@ -154,19 +154,33 @@ Frames are captured in real RGBA at the sketch's target frame rate. Set `scale` 
 
 You can also do a one-shot `recordVideo({ format: 'mp4', duration: 3, filename: 'clip' })` if you don't need the multi-format buffer.
 
-### 3D (WEBGL only)
+### 3D meshes (STL / OBJ)
+
+For ordinary WEBGL sketches, select **STL**, **STL (binary 3D)**, or **OBJ** in the GUI and export. The addon collects mesh geometry using p5's `buildGeometry()` and reports the triangle count.
 
 ```js
-const myModel = buildGeometry(() => sphere(50));
-saveSTL(myModel, 'sphere.stl');
-saveSTL(myModel, 'sphere.stl', { binary: true });
-
-// Or pass a callback that p5 will run inside buildGeometry for you:
-saveSTL(() => { sphere(50); cone(20, 40); }, 'scene.stl');
-saveOBJ(() => { sphere(50); }, 'scene.obj');
+saveSTL('scene');                        // capture draw() as ASCII STL
+saveSTL('scene', { binary: true });      // compact binary STL
+saveOBJ('scene');
 ```
 
-These delegate to p5.js 2.x's native `p5.Geometry.saveStl` / `saveObj`, so the encoded files match what p5 itself produces.
+Automatic capture runs a synchronous geometry pass through `draw()` without advancing `frameCount` or changing loop state. It can execute your own animation updates or other side effects in `draw()` again. For stateful sketches, setup-only artwork, or a specific model, register an existing geometry or a drawing callback:
+
+```js
+const model = buildGeometry(() => sphere(50));
+setExportGeometry(model);                // GUI exports this model
+// Or register the mesh drawing instructions, separate from animation logic:
+setExportGeometry(() => { box(50); translate(70, 0, 0); sphere(20); });
+setExportGeometry(null);                 // return to automatic draw() capture
+
+saveSTL(model, 'sphere.stl');             // explicit geometry still works
+saveSTL(model, 'sphere', { binary: true });
+saveOBJ(() => { sphere(50); }, 'sphere');
+```
+
+All mesh exports return a Blob with `geometryInfo` (vertex/triangle counts, bounds, skipped zero-area faces). Coordinates and units follow the sketch; STL is unitless. OBJ preserves available per-vertex UVs and normals. Empty meshes, invalid indices, non-finite coordinates, and malformed OBJ attributes are rejected before downloading. Zero-area triangles at primitive poles are skipped; this does not repair topology or guarantee a watertight printable solid.
+
+**These are mesh exports:** materials, texture images, lighting, cameras, lines, and shader displacement are not baked into STL/OBJ. Use PNG or video for the rendered appearance. Asynchronous drawing callbacks and nested geometry capture are not supported. On older p5 versions without `buildGeometry()`, pass or register existing `{ vertices, faces }` geometry; the portable writers do not require native `saveStl`/`saveObj` methods.
 
 ### GUI
 
@@ -211,6 +225,7 @@ npm run dev:gui         # explicitly open /test/manual/gui-preview.html
 npm run test:sketches   # headless harness over examples/ — exports each format
 npm run test:svg-path2d # p5 2.3+ vector primitive regression
 npm run test:webp       # sanity test for the animated WebP encoder
+npm run test:geometry   # validation, actual Three.js imports, GUI, five p5 versions
 ```
 
 Every push to `main` finds the highest published `0.1.0-beta.N`, publishes the

@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>p5.export 3D geometry</title>
+  <style>
+    body { margin: 24px; color: #333; background: #f6f6f6; font: 14px/1.5 system-ui, sans-serif; }
+    h1 { font-size: 24px; margin-bottom: 8px; }
+    p { max-width: 600px; }
+    canvas { display: block; border: 1px solid #ddd; }
+    label { display: block; margin: 12px 0; }
+  </style>
+  <script src="https://cdn.jsdelivr.net/npm/p5@2.4.0/lib/p5.min.js"></script>
+  <script src="../../dist/p5.export.min.js"></script>
+</head>
+<body>
+  <h1>Export a 3D model</h1>
+  <p>Drag to orbit. Choose STL, binary STL, or OBJ in the export panel. PNG and video preserve the rendered appearance; mesh files contain the geometry and its transforms.</p>
+  <label><input id="registered" type="checkbox" checked> Export the registered model callback</label>
+  <p id="source">A dedicated model callback avoids running animation or camera controls again during export.</p>
+  <div id="scene"></div>
+  <script>
+    function modelGeometry() {
+      push(); translate(-75, 0, 0); rotateY(0.45); box(55, 70, 55); pop();
+      push(); translate(10, -10, 0); sphere(35, 20, 12); pop();
+      push(); translate(90, 0, 0); rotateX(HALF_PI); torus(30, 9, 24, 12); pop();
+    }
+    function setup() {
+      createCanvas(600, 400, WEBGL).parent('scene');
+      setExportGeometry(modelGeometry);
+      document.getElementById('registered').addEventListener('change', event => {
+        setExportGeometry(event.target.checked ? modelGeometry : null);
+        document.getElementById('source').textContent = event.target.checked
+          ? 'A dedicated model callback avoids running animation or camera controls again during export.'
+          : 'Automatic capture runs one geometry pass through draw().';
+      });
+    }
+    function draw() {
+      background(235);
+      orbitControl();
+      ambientLight(100);
+      directionalLight(255, 255, 255, -1, 0.5, -1);
+      noStroke();
+      ambientMaterial(237, 34, 93);
+      modelGeometry();
+    }
+  </script>
+</body>
+</html>
