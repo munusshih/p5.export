@@ -1,0 +1,12 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+type: software
+title: "p5.export"
+authors:
+  - given-names: "Munus"
+    family-names: "Shih"
+    orcid: "https://orcid.org/0009-0002-7314-1587"
+repository-code: "https://github.com/munusshih/p5.export"
+url: "https://github.com/munusshih/p5.export"
+license: MIT
+abstract: "A p5.js add-on for plug-and-play exports: PNG, JPG, WebP, animated WebP, GIF, MP4, WebM, SVG, PDF, STL, OBJ"
